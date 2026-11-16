@@ -1,6 +1,6 @@
 <?php
 /**
- * Vidal Security Decoy — «Tráfico real» (0.4.5; incrementos 0.4.7).
+ * Vidal Security Decoy — «Tráfico real» (0.4.5; incrementos 0.4.7; bots de IA 0.6.0).
  *
  * El señuelo ya sabía quién ataca; ahora el panel responde también a
  * la pregunta que el dueño hace de verdad: «¿cuántas personas reales
@@ -150,6 +150,98 @@ class VIDASEDE_Trafico
     }
 
     // ---------------------------------------------------------------
+    // Bots de IA (0.6.0): quién viene, a qué viene y si es de verdad
+    // ---------------------------------------------------------------
+
+    /**
+     * Registro de bots de IA: patrón en el UA => datos.
+     * proposito: busqueda (indexa para responder en su buscador de IA),
+     * usuario (viene porque una persona le pidió esa página a la IA) o
+     * entrenamiento (recoge contenido para entrenar modelos).
+     * rdns: sufijo del DNS inverso oficial para verificar que la IP es
+     * de verdad de esa casa; '' = sin verificación pública conocida.
+     * El orden importa: los patrones específicos van primero.
+     */
+    private static function bots_ia()
+    {
+        return array(
+            'oai-searchbot'       => array('nombre' => 'OAI-SearchBot', 'empresa' => 'OpenAI', 'proposito' => 'busqueda', 'rdns' => 'openai.com'),
+            'chatgpt-user'        => array('nombre' => 'ChatGPT-User', 'empresa' => 'OpenAI', 'proposito' => 'usuario', 'rdns' => 'openai.com'),
+            'gptbot'              => array('nombre' => 'GPTBot', 'empresa' => 'OpenAI', 'proposito' => 'entrenamiento', 'rdns' => 'openai.com'),
+            'claude-user'         => array('nombre' => 'Claude-User', 'empresa' => 'Anthropic', 'proposito' => 'usuario', 'rdns' => 'anthropic.com'),
+            'claudebot'           => array('nombre' => 'ClaudeBot', 'empresa' => 'Anthropic', 'proposito' => 'entrenamiento', 'rdns' => 'anthropic.com'),
+            'anthropic-ai'        => array('nombre' => 'Claude (anthropic-ai)', 'empresa' => 'Anthropic', 'proposito' => 'entrenamiento', 'rdns' => 'anthropic.com'),
+            'perplexity-user'     => array('nombre' => 'Perplexity-User', 'empresa' => 'Perplexity', 'proposito' => 'usuario', 'rdns' => 'perplexity.ai'),
+            'perplexitybot'       => array('nombre' => 'PerplexityBot', 'empresa' => 'Perplexity', 'proposito' => 'busqueda', 'rdns' => 'perplexity.ai'),
+            'meta-externalfetcher' => array('nombre' => 'Meta-ExternalFetcher', 'empresa' => 'Meta', 'proposito' => 'usuario', 'rdns' => 'facebook.com'),
+            'meta-externalagent'  => array('nombre' => 'Meta-ExternalAgent', 'empresa' => 'Meta', 'proposito' => 'entrenamiento', 'rdns' => 'facebook.com'),
+            'applebot'            => array('nombre' => 'Applebot', 'empresa' => 'Apple', 'proposito' => 'busqueda', 'rdns' => 'apple.com'),
+            'amazonbot'           => array('nombre' => 'Amazonbot', 'empresa' => 'Amazon', 'proposito' => 'busqueda', 'rdns' => 'amazon.com'),
+            'bytespider'          => array('nombre' => 'Bytespider', 'empresa' => 'ByteDance', 'proposito' => 'entrenamiento', 'rdns' => 'bytedance.com'),
+            'ccbot'               => array('nombre' => 'CCBot', 'empresa' => 'Common Crawl', 'proposito' => 'entrenamiento', 'rdns' => 'commoncrawl.org'),
+            'cohere-ai'           => array('nombre' => 'Cohere-AI', 'empresa' => 'Cohere', 'proposito' => 'entrenamiento', 'rdns' => ''),
+            'mistralai-user'      => array('nombre' => 'MistralAI-User', 'empresa' => 'Mistral', 'proposito' => 'usuario', 'rdns' => ''),
+            'youbot'              => array('nombre' => 'YouBot', 'empresa' => 'You.com', 'proposito' => 'busqueda', 'rdns' => ''),
+            'ai2bot'              => array('nombre' => 'Ai2Bot', 'empresa' => 'Allen Institute', 'proposito' => 'entrenamiento', 'rdns' => ''),
+            'diffbot'             => array('nombre' => 'Diffbot', 'empresa' => 'Diffbot', 'proposito' => 'busqueda', 'rdns' => ''),
+        );
+    }
+
+    /** Detecta un bot de IA en el UA. Devuelve la fila del registro + 'clave', o null. */
+    public static function detectar_ia($ua)
+    {
+        $lower = strtolower(is_string($ua) ? $ua : '');
+        if ($lower === '') {
+            return null;
+        }
+        foreach (self::bots_ia() as $patron => $info) {
+            if (strpos($lower, $patron) !== false) {
+                return array_merge($info, array('clave' => $patron));
+            }
+        }
+        return null;
+    }
+
+    /** ¿El host pertenece al dominio dado? (función pura, testeable) */
+    public static function coincide_dominio($host, $sufijo)
+    {
+        $host = strtolower(trim((string) $host, '.'));
+        $sufijo = strtolower(trim((string) $sufijo, '.'));
+        if ($host === '' || $sufijo === '') {
+            return false;
+        }
+        return $host === $sufijo || substr($host, -strlen($sufijo) - 1) === '.' . $sufijo;
+    }
+
+    /**
+     * Verificación de un bot de IA por su última IP: el nombre lo puede
+     * decir cualquiera; el DNS inverso de la IP tiene que colgar del
+     * dominio oficial de la casa. Resultado con caché de 7 días en una
+     * opción (esto solo corre al leer el panel, nunca en la visita).
+     * Devuelve 'si' | 'no' | 'na' (sin verificación pública conocida).
+     */
+    public static function estado_verificacion($ip, $sufijo)
+    {
+        if ((string) $sufijo === '' || (string) $ip === '') {
+            return 'na';
+        }
+        $cache = (array) get_option('vidasede_ia_verif', array());
+        $e = $cache[$ip] ?? null;
+        if (is_array($e) && ($e['suf'] ?? '') === $sufijo && (time() - (int) ($e['ts'] ?? 0)) < 7 * DAY_IN_SECONDS) {
+            return !empty($e['ok']) ? 'si' : 'no';
+        }
+        $host = @gethostbyaddr((string) $ip); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Fallo de DNS = no verificado, sin ruido.
+        $ok = is_string($host) && $host !== $ip && self::coincide_dominio($host, (string) $sufijo);
+        $cache[$ip] = array('ok' => $ok, 'ts' => time(), 'suf' => $sufijo);
+        if (count($cache) > 100) {
+            uasort($cache, function ($a, $b) { return (int) ($a['ts'] ?? 0) <=> (int) ($b['ts'] ?? 0); });
+            $cache = array_slice($cache, -100, null, true);
+        }
+        update_option('vidasede_ia_verif', $cache, false);
+        return $ok ? 'si' : 'no';
+    }
+
+    // ---------------------------------------------------------------
     // Conteo (template_redirect: solo frontal público)
     // ---------------------------------------------------------------
 
@@ -186,7 +278,8 @@ class VIDASEDE_Trafico
         $ip = VIDASEDE_Store::ip();
         $marcada = $ip !== '' && VIDASEDE_Store::esta_marcada($ip);
         list($clase, $nombre) = self::clasificar($ua, $marcada);
-        self::anotar($clase, $nombre, $ip, $ruta, $ua);
+        $ia = self::detectar_ia($ua);
+        self::anotar($clase, $nombre, $ip, $ruta, $ua, $ia ? (string) $ia['clave'] : '');
     }
 
     /** Hash de visitante: de un solo sentido, nunca sale del sitio. */
@@ -197,7 +290,7 @@ class VIDASEDE_Trafico
 
     private static function vacio()
     {
-        return array('dias' => array(), 'bots' => array());
+        return array('dias' => array(), 'bots' => array(), 'ia' => array());
     }
 
     private static function leer_crudo($dir)
@@ -216,7 +309,7 @@ class VIDASEDE_Trafico
      * Los incrementos se pliegan en el agregado al leer el panel
      * (consolidar) o cuando el fichero crece demasiado.
      */
-    public static function anotar($clase, $nombre, $ip, $ruta, $ua)
+    public static function anotar($clase, $nombre, $ip, $ruta, $ua, $ia = '')
     {
         $dir = VIDASEDE_Store::dir();
         if (!$dir) {
@@ -228,8 +321,9 @@ class VIDASEDE_Trafico
             'c'  => $clase,
             'n'  => $nombre,
             'ip' => $ip,
-            'r'  => $clase === 'persona' ? substr((string) $ruta, 0, 200) : '',
+            'r'  => ($clase === 'persona' || $ia !== '') ? substr((string) $ruta, 0, 200) : '',
             'h'  => ($clase === 'persona' && $ip !== '') ? self::hash_visitante($ip, $ua) : '',
+            'ia' => (string) $ia,
         );
         $linea = wp_json_encode($ev);
         if ($linea === false) {
@@ -341,6 +435,32 @@ class VIDASEDE_Trafico
                 $dia['unicos'][$hash] = 1;
             }
         }
+        $ia_clave = (string) ($ev['ia'] ?? '');
+        if ($ia_clave !== '') {
+            $reg_ia = self::bots_ia();
+            if (isset($reg_ia[$ia_clave])) {
+                $info_ia = $reg_ia[$ia_clave];
+                if (!isset($dia['ia']) || !is_array($dia['ia'])) { $dia['ia'] = array(); }
+                if (!isset($dia['ia_det']) || !is_array($dia['ia_det'])) { $dia['ia_det'] = array(); }
+                if (!isset($dia['ia_pag']) || !is_array($dia['ia_pag'])) { $dia['ia_pag'] = array(); }
+                $prop_ia = (string) $info_ia['proposito'];
+                $dia['ia'][$prop_ia] = (int) ($dia['ia'][$prop_ia] ?? 0) + 1;
+                $dia['ia_det'][$ia_clave] = (int) ($dia['ia_det'][$ia_clave] ?? 0) + 1;
+                $ruta_ia = (string) ($ev['r'] ?? '');
+                if ($ruta_ia !== '') {
+                    $k_ia = $ia_clave . '|' . $ruta_ia;
+                    $dia['ia_pag'][$k_ia] = (int) ($dia['ia_pag'][$k_ia] ?? 0) + 1;
+                }
+                if (!isset($d['ia']) || !is_array($d['ia'])) { $d['ia'] = array(); }
+                if (!isset($d['ia'][$ia_clave]) || !is_array($d['ia'][$ia_clave])) {
+                    $d['ia'][$ia_clave] = array('visitas' => 0, 'ultima' => 0, 'ip' => '');
+                }
+                $d['ia'][$ia_clave]['visitas'] = (int) $d['ia'][$ia_clave]['visitas'] + 1;
+                $d['ia'][$ia_clave]['ultima'] = max((int) $d['ia'][$ia_clave]['ultima'], (int) ($ev['t'] ?? 0));
+                $ip_ia = (string) ($ev['ip'] ?? '');
+                if ($ip_ia !== '') { $d['ia'][$ia_clave]['ip'] = $ip_ia; }
+            }
+        }
         unset($dia);
         $nombre = (string) ($ev['n'] ?? '');
         $ip = (string) ($ev['ip'] ?? '');
@@ -383,6 +503,10 @@ class VIDASEDE_Trafico
             if (count((array) ($d['dias'][$f]['paginas'] ?? array())) > self::PAGINAS_MAX) {
                 arsort($d['dias'][$f]['paginas']);
                 $d['dias'][$f]['paginas'] = array_slice($d['dias'][$f]['paginas'], 0, self::PAGINAS_MAX, true);
+            }
+            if (count((array) ($d['dias'][$f]['ia_pag'] ?? array())) > self::PAGINAS_MAX) {
+                arsort($d['dias'][$f]['ia_pag']);
+                $d['dias'][$f]['ia_pag'] = array_slice($d['dias'][$f]['ia_pag'], 0, self::PAGINAS_MAX, true);
             }
         }
         if (count($d['bots']) > self::BOTS_MAX) {
@@ -554,11 +678,49 @@ class VIDASEDE_Trafico
             }
         }
 
+        // ---- Bots de IA (0.6.0) ----
+        $reg_ia = self::bots_ia();
+        $ia7 = array();
+        $prop7 = array('busqueda' => 0, 'usuario' => 0, 'entrenamiento' => 0);
+        for ($i = 0; $i < 7; $i++) {
+            $f = gmdate('Y-m-d', time() - $i * DAY_IN_SECONDS);
+            foreach ((array) ($d['dias'][$f]['ia_det'] ?? array()) as $k => $n) { $ia7[$k] = (int) ($ia7[$k] ?? 0) + (int) $n; }
+            foreach ((array) ($d['dias'][$f]['ia'] ?? array()) as $p => $n) { if (isset($prop7[$p])) { $prop7[$p] += (int) $n; } }
+        }
+        echo '<h3>🤖 Bots de IA (últimos 7 días)</h3>';
+        if (!$ia7) {
+            echo '<p>Todavía no ha pasado ningún bot de IA por aquí. Cuando ChatGPT, Claude o Perplexity vengan a leerte, aparecerán en esta lista: quién vino, a qué vino y si era de verdad.</p>';
+        } else {
+            $prop_txt = array('busqueda' => '🔍 Búsqueda', 'usuario' => '👤 A petición de un usuario', 'entrenamiento' => '📚 Entrenamiento');
+            $linea = array();
+            foreach ($prop_txt as $p => $txt) { if ($prop7[$p] > 0) { $linea[] = $txt . ': <strong>' . $prop7[$p] . '</strong>'; } }
+            echo '<p>' . wp_kses_post(implode(' · ', $linea)) . '</p>';
+            arsort($ia7);
+            echo '<table class="widefat striped" style="max-width:860px;"><thead><tr><th>Bot</th><th>Empresa</th><th>Viene a</th><th>Visitas</th><th>Verificación</th><th>Última vez</th></tr></thead><tbody>';
+            foreach ($ia7 as $clave_ia => $n_ia) {
+                if (!isset($reg_ia[$clave_ia])) { continue; }
+                $info_ia = $reg_ia[$clave_ia];
+                $g_ia = (array) ($d['ia'][$clave_ia] ?? array());
+                $ver_ia = self::estado_verificacion((string) ($g_ia['ip'] ?? ''), (string) $info_ia['rdns']);
+                $ver_txt = $ver_ia === 'si' ? '✅ Verificado' : ($ver_ia === 'no' ? '🎭 No verificado: posible impostor' : '—');
+                echo '<tr' . ($ver_ia === 'no' ? ' style="background:#fdf6e0;"' : '') . '><td>' . esc_html((string) $info_ia['nombre']) . '</td>'
+                    . '<td>' . esc_html((string) $info_ia['empresa']) . '</td>'
+                    . '<td>' . esc_html((string) ($prop_txt[$info_ia['proposito']] ?? $info_ia['proposito'])) . '</td>'
+                    . '<td><strong>' . esc_html((string) $n_ia) . '</strong></td>'
+                    . '<td>' . esc_html($ver_txt) . '</td>'
+                    . '<td>' . esc_html(!empty($g_ia['ultima']) ? date_i18n('Y-m-d H:i', (int) $g_ia['ultima']) : '') . '</td></tr>';
+            }
+            echo '</tbody></table>'
+                . '<p style="color:#666;">El nombre lo puede decir cualquiera: la verificación comprueba que la IP del bot cuelga del dominio oficial de su casa (DNS inverso). '
+                . '«A petición de un usuario» es la visita más valiosa: alguien le pidió a esa IA una página tuya. '
+                . 'Los de «búsqueda» alimentan las respuestas que esa IA da sobre ti; los de «entrenamiento», sus modelos.</p>';
+        }
+
         // ---- Detalle completo: Pro ----
         echo '<h3>📊 Detalle completo ' . ($pro ? '' : '🔒 <span style="color:#666;">(Pro)</span>') . '</h3>';
         if (!$pro) {
             echo '<p style="color:#666;">Con el plan Pro este bloque abre el historial de <strong>30 días</strong> día a día, '
-                . 'el detalle por IP de sospechosos y malos probados, y la evolución de las páginas de tus clientes reales. '
+                . 'el detalle por IP de sospechosos y malos probados, la evolución de las páginas de tus clientes reales y qué páginas leen los bots de IA. '
                 . 'El resumen de arriba — personas hoy y en 7 días, el reparto y los bots con veredicto — es y seguirá siendo gratis.</p>';
         } else {
             echo '<h4>Historial de 30 días</h4>'
@@ -605,6 +767,25 @@ class VIDASEDE_Trafico
                         echo '<td>' . esc_html((string) (int) ($d['dias'][$f]['paginas'][$ruta] ?? 0)) . '</td>';
                     }
                     echo '</tr>';
+                }
+                echo '</tbody></table>';
+            }
+            $ia_pag = array();
+            for ($i = 0; $i < 7; $i++) {
+                $f = gmdate('Y-m-d', time() - $i * DAY_IN_SECONDS);
+                foreach ((array) ($d['dias'][$f]['ia_pag'] ?? array()) as $k => $n) { $ia_pag[$k] = (int) ($ia_pag[$k] ?? 0) + (int) $n; }
+            }
+            arsort($ia_pag);
+            $ia_pag = array_slice($ia_pag, 0, 10, true);
+            echo '<h4>Qué leen las IA (7 días)</h4>';
+            if (!$ia_pag) {
+                echo '<p>Ningún bot de IA ha leído páginas todavía.</p>';
+            } else {
+                echo '<table class="widefat striped" style="max-width:860px;"><thead><tr><th>Bot</th><th>Página</th><th>Lecturas</th></tr></thead><tbody>';
+                foreach ($ia_pag as $k => $n) {
+                    $partes = explode('|', (string) $k, 2);
+                    $bn = $reg_ia[$partes[0]]['nombre'] ?? $partes[0];
+                    echo '<tr><td>' . esc_html((string) $bn) . '</td><td>' . esc_html((string) ($partes[1] ?? '')) . '</td><td><strong>' . esc_html((string) $n) . '</strong></td></tr>';
                 }
                 echo '</tbody></table>';
             }
