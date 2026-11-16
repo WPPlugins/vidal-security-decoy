@@ -1,0 +1,821 @@
+<?php
+/**
+ * Vidal Security Decoy — almacen de datos propio, CIFRADO (0.5.0).
+ *
+ * La evidencia vive, por este orden de preferencia:
+ *   1. En el directorio que ya use la instalacion (el privado de la
+ *      linea del canal, fuera de la raiz publica; el de subidas de
+ *      la linea de wp.org; o el protegido de wp-content).
+ *   2. Si hay que crearlo: primero fuera de la raiz publica
+ *      (vsd-private, 0700); si el servidor no lo permite, en subidas
+ *      (vidasede-private, 0700); y en ultimo caso en wp-content/
+ *      vsd-data (0750, denegado por .htaccess).
+ *
+ * Desde la 0.5.0 TODO el contenido va cifrado con AES-256-GCM: la
+ * clave vive en una opcion de WordPress (nunca en el directorio de
+ * datos) y cada fichero/linea guarda base64(iv|tag|cifrado) tras la
+ * linea de guarda .php. Sin clave valida no hay modo en claro: si
+ * existen datos cifrados y la clave falta o no coincide, el almacen
+ * se niega a escribir (fallo visible en el panel) antes que guardar
+ * texto plano. Lo escrito por versiones anteriores en claro (con o
+ * sin guarda) se lee igual y se reescribe cifrado en la primera
+ * pasada: la migracion solo retira el original tras verificar que
+ * la copia cifrada quedo escrita.
+ *
+ * Ningun dato real del sitio pasa por aqui: solo lo que ocurre dentro
+ * de la trampa. Las contraseñas NUNCA se guardan: solo metadatos
+ * (longitud y composicion), la misma regla del core 6.6.34.
+ */
+// phpcs:disable WordPress.WP.AlternativeFunctions -- El almacen cifrado local necesita flock, rename y permisos de fichero; WP_Filesystem no ofrece anexos atomicos con bloqueo.
+
+if (!defined('ABSPATH')) {
+    exit;
+}
+
+class VIDASEDE_Store
+{
+    const LOG_MAX = 1048576; // 1 MB por fichero de registro
+
+    /** Primera linea de todo fichero de datos: si el servidor lo ejecuta como PHP, no entrega nada. */
+    const GUARDA = "<?php exit; // Vidal Security Decoy: fichero de datos protegido.\n";
+
+    private static $dir = null;
+    private static $ubicacion = null; // 'privada' | 'protegida' | ''
+    private static $io_error = false;
+
+    /** Donde vive la evidencia: 'privada', 'protegida' o '' (sin almacen). */
+    public static function ubicacion()
+    {
+        self::dir();
+        return self::$ubicacion ?? '';
+    }
+
+    /** Registra un fallo de almacenamiento (visible en el panel) y marca el error. */
+    public static function fallo($mensaje)
+    {
+        self::$io_error = true;
+        set_transient('vidasede_storage_error', (string) $mensaje, DAY_IN_SECONDS);
+    }
+
+    // ---------------------------------------------------------------
+    // Cifrado AES-256-GCM
+    // ---------------------------------------------------------------
+
+    /**
+     * La clave del almacen: 32 bytes en hexadecimal guardados en una
+     * opcion (fuera del directorio de datos). Nace una sola vez. Si
+     * ya hay datos cifrados y la clave no es valida, devuelve false:
+     * jamas se genera otra encima (eso destruiria la evidencia).
+     */
+    private static function clave()
+    {
+        $key = get_option('vidasede_storage_key', '');
+        if (is_string($key) && strlen($key) === 64 && ctype_xdigit($key)) {
+            return hex2bin($key);
+        }
+        if ($key !== '' && $key !== false) {
+            return false; // Hay una clave corrupta: no tocarla.
+        }
+        $dir = self::$dir;
+        if ($dir && self::hay_cifrado($dir)) {
+            return false; // Datos cifrados sin su clave: fallo cerrado.
+        }
+        $candidate = bin2hex(random_bytes(32));
+        add_option('vidasede_storage_key', $candidate, '', false);
+        $key = get_option('vidasede_storage_key', '');
+        return (is_string($key) && strlen($key) === 64 && ctype_xdigit($key)) ? hex2bin($key) : false;
+    }
+
+    /** ¿Hay en el directorio algun fichero con carga cifrada? */
+    private static function hay_cifrado($dir)
+    {
+        foreach (array('marcas.json', 'cola.json', 'trafico.json') as $name) {
+            $p = self::protegida($dir . '/' . $name);
+            if (!is_file($p)) {
+                continue;
+            }
+            $raw = self::sin_guarda((string) @file_get_contents($p));
+            $raw = trim($raw);
+            if ($raw !== '' && json_decode($raw, true) === null && base64_decode($raw, true) !== false) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Cifra un texto: devuelve base64(iv|tag|cifrado) o false si no hay clave. */
+    public static function cifrar($plain)
+    {
+        $key = self::clave();
+        if ($key === false || !function_exists('openssl_encrypt')) {
+            return false;
+        }
+        $iv = random_bytes(12);
+        $tag = '';
+        $cipher = openssl_encrypt((string) $plain, 'aes-256-gcm', $key, OPENSSL_RAW_DATA, $iv, $tag, 'vidasede-v1');
+        if ($cipher === false) {
+            return false;
+        }
+        return base64_encode($iv . $tag . $cipher);
+    }
+
+    /** Descifra una carga de cifrar(); false si no autentica. */
+    public static function descifrar($encoded)
+    {
+        $key = self::clave();
+        if ($key === false || !function_exists('openssl_decrypt')) {
+            return false;
+        }
+        $raw = base64_decode(trim((string) $encoded), true);
+        if ($raw === false || strlen($raw) < 28) {
+            return false;
+        }
+        $plain = openssl_decrypt(substr($raw, 28), 'aes-256-gcm', $key, OPENSSL_RAW_DATA,
+            substr($raw, 0, 12), substr($raw, 12, 16), 'vidasede-v1');
+        return $plain === false ? false : $plain;
+    }
+
+    // ---------------------------------------------------------------
+    // Directorio del almacen
+    // ---------------------------------------------------------------
+
+    /** Sella un directorio del almacen: permisos y denegacion web si aplica. */
+    private static function sellar($dir, $permisos)
+    {
+        @chmod($dir, $permisos);
+        $ht = $dir . '/.htaccess';
+        if (!file_exists($ht)) {
+            @file_put_contents($ht, "Require all denied\nDeny from all\n");
+        }
+        $ix = $dir . '/index.php';
+        if (!file_exists($ix)) {
+            @file_put_contents($ix, "<?php // Silence is golden.\n");
+        }
+        $wc = $dir . '/web.config';
+        if (!file_exists($wc)) {
+            @file_put_contents($wc, "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<configuration>\n  <system.webServer>\n    <authorization>\n      <deny users=\"*\" />\n    </authorization>\n  </system.webServer>\n</configuration>\n");
+        }
+    }
+
+    /**
+     * El almacen: manda el directorio que la instalacion YA usa (para
+     * no mover la evidencia de sitio al actualizar desde cualquiera
+     * de las dos lineas); si ninguno existe, se crea por el orden de
+     * preferencia. Solo devuelve false si nada es escribible o si el
+     * cifrado no esta disponible (sin OpenSSL no hay almacen: nunca
+     * se guarda evidencia en claro por la puerta de atras).
+     */
+    public static function dir()
+    {
+        if (self::$dir !== null) {
+            return self::$dir;
+        }
+        if (!function_exists('openssl_encrypt') || !in_array('aes-256-gcm', openssl_get_cipher_methods(), true)) {
+            self::fallo('El registro necesita OpenSSL con AES-256-GCM. No se guardan datos sin cifrar.');
+            self::$ubicacion = '';
+            self::$dir = false;
+            return self::$dir;
+        }
+        $root = realpath(ABSPATH);
+        $base = realpath(defined('WP_CONTENT_DIR') ? WP_CONTENT_DIR : ABSPATH);
+        $docroot_raw = isset($_SERVER['DOCUMENT_ROOT']) ? sanitize_text_field(wp_unslash($_SERVER['DOCUMENT_ROOT'])) : '';
+        $docroot = $docroot_raw !== '' ? realpath($docroot_raw) : $root;
+
+        // Candidatos, en orden: [ruta, permisos, ubicacion].
+        $candidatos = array();
+        $privada = $base ? dirname(dirname($base)) . '/vsd-private' : '';
+        if ($privada !== '') {
+            $candidatos[] = array($privada, 0700, 'privada');
+        }
+        $uploads = function_exists('wp_upload_dir') ? wp_upload_dir() : array();
+        $basedir = is_array($uploads) && !empty($uploads['basedir']) ? (string) $uploads['basedir'] : '';
+        if ($basedir !== '') {
+            $candidatos[] = array(rtrim($basedir, '/') . '/vidasede-private', 0700, 'privada');
+        }
+        $legacy = (defined('WP_CONTENT_DIR') ? WP_CONTENT_DIR : ABSPATH . 'wp-content') . '/vsd-data';
+        $candidatos[] = array($legacy, 0750, 'protegida');
+
+        // 1) El directorio que ya exista (actualizacion sin mudanza).
+        foreach ($candidatos as $c) {
+            if (is_dir($c[0]) && is_writable($c[0])) {
+                self::sellar($c[0], $c[1]);
+                self::$ubicacion = $c[2];
+                self::$dir = $c[0];
+                return self::$dir;
+            }
+        }
+        // 2) Crear: el privado solo vale si queda FUERA de la raiz publica.
+        foreach ($candidatos as $c) {
+            if ($c[2] === 'privada' && $c[0] === $privada) {
+                $parent = realpath(dirname($c[0]));
+                $outside = $parent && (!$docroot || strpos(rtrim($parent, '/') . '/', rtrim($docroot, '/') . '/') !== 0);
+                if (!$outside) {
+                    continue;
+                }
+            }
+            if (@mkdir($c[0], $c[1], true) && is_writable($c[0])) {
+                self::sellar($c[0], $c[1]);
+                self::$ubicacion = $c[2];
+                self::$dir = $c[0];
+                return self::$dir;
+            }
+        }
+        self::$ubicacion = '';
+        self::$dir = false;
+        return self::$dir;
+    }
+
+    /**
+     * Migracion conservadora de directorios: trae al almacen elegido
+     * los ficheros conocidos que vivan en las otras ubicaciones
+     * (wp-content/vsd-data de las 0.1-0.4, uploads/vidasede-private
+     * de la linea wp.org), sin sobreescribir jamas lo que ya haya, y
+     * despues cifra en sitio todo lo que aun este en claro.
+     */
+    public static function migrar_legacy()
+    {
+        $dir = self::dir();
+        if (!$dir) {
+            return;
+        }
+        $fuentes = array();
+        $legacy = (defined('WP_CONTENT_DIR') ? WP_CONTENT_DIR : ABSPATH . 'wp-content') . '/vsd-data';
+        $fuentes[] = $legacy;
+        $uploads = function_exists('wp_upload_dir') ? wp_upload_dir() : array();
+        if (is_array($uploads) && !empty($uploads['basedir'])) {
+            $fuentes[] = rtrim((string) $uploads['basedir'], '/') . '/vidasede-private';
+        }
+        $base = realpath(defined('WP_CONTENT_DIR') ? WP_CONTENT_DIR : ABSPATH);
+        if ($base) {
+            $fuentes[] = dirname(dirname($base)) . '/vsd-private';
+        }
+        $nombres = array('eventos.jsonl', 'eventos.jsonl.1', 'eventos.jsonl.2', 'eventos.jsonl.3',
+            'marcas.json', 'cola.json', 'trafico.json', 'trafico-delta.jsonl');
+        foreach (array_unique($fuentes) as $fuente) {
+            if (!is_dir($fuente) || realpath($fuente) === realpath($dir)) {
+                continue;
+            }
+            foreach ($nombres as $name) {
+                foreach (array($name, $name . '.php') as $variante) {
+                    $src = $fuente . '/' . $variante;
+                    $dest = $dir . '/' . $variante;
+                    if (!is_file($src) || is_file($dest)) {
+                        continue; // Nunca sobreescribir registros existentes.
+                    }
+                    if (@copy($src, $dest)) {
+                        @chmod($dest, 0600);
+                        @unlink($src);
+                    }
+                }
+            }
+        }
+        self::migrar_formato();
+    }
+
+    /** Transaccion bajo bloqueo exclusivo del archivo de control. */
+    public static function transaccion($name, callable $callback)
+    {
+        $dir = self::dir();
+        if (!$dir) {
+            return null;
+        }
+        self::migrar_formato();
+        $lock = @fopen($dir . '/.' . $name . '.lock', 'c');
+        if (!$lock) {
+            return null;
+        }
+        try {
+            if (!flock($lock, LOCK_EX)) {
+                return null;
+            }
+            try {
+                return $callback($dir);
+            } finally {
+                flock($lock, LOCK_UN);
+            }
+        } finally {
+            fclose($lock);
+        }
+    }
+
+    /** Ruta protegida de un fichero de datos: la misma, con extension .php anadida. */
+    public static function protegida($file)
+    {
+        return substr($file, -4) === '.php' ? $file : $file . '.php';
+    }
+
+    private static function sin_guarda($raw)
+    {
+        if (is_string($raw) && strpos($raw, '<?php') === 0) {
+            $pos = strpos($raw, "\n");
+            return $pos === false ? '' : substr($raw, $pos + 1);
+        }
+        return is_string($raw) ? $raw : '';
+    }
+
+    public static function leer_json($file)
+    {
+        foreach (array(self::protegida($file), $file) as $ruta) {
+            if (!is_file($ruta)) {
+                continue;
+            }
+            $raw = self::sin_guarda((string) @file_get_contents($ruta));
+            $plain = self::descifrar(trim($raw));
+            if ($plain === false) {
+                $plain = $raw; // Formato anterior en claro.
+            }
+            $d = json_decode($plain, true);
+            if (is_array($d)) {
+                return $d;
+            }
+            if (trim($raw) !== '') {
+                self::fallo('No se pudo leer una evidencia. No se sobrescribirá; conserva la clave del almacenamiento.');
+            }
+            return null;
+        }
+        return null;
+    }
+
+    /** Escritura atomica de una carga ya preparada en la ruta protegida. */
+    private static function atomic($file, $data)
+    {
+        if (self::$io_error || is_link($file)) {
+            return false;
+        }
+        $tmp = $file . '.' . bin2hex(random_bytes(8)) . '.tmp';
+        if (@file_put_contents($tmp, $data, LOCK_EX) !== strlen($data)) {
+            @unlink($tmp);
+            self::fallo('No se pudo escribir la evidencia completa.');
+            return false;
+        }
+        @chmod($tmp, 0600);
+        if (!@rename($tmp, $file)) {
+            @unlink($tmp);
+            self::fallo('No se pudo confirmar la escritura de evidencia.');
+            return false;
+        }
+        return true;
+    }
+
+    /** Escribe un texto en claro como fichero cifrado protegido y retira el original en claro. */
+    private static function escribir_cifrado($file, $raw_plain)
+    {
+        $cifrado = self::cifrar($raw_plain);
+        if ($cifrado === false) {
+            self::fallo('No se pudo cifrar la evidencia. No se guarda texto sin cifrar.');
+            return false;
+        }
+        $dest = self::protegida($file);
+        if (!self::atomic($dest, self::GUARDA . $cifrado)) {
+            return false;
+        }
+        if ($dest !== $file && is_file($file)) {
+            @unlink($file); // El original en claro desaparece al migrar.
+        }
+        return true;
+    }
+
+    private static $formato_migrado = false;
+
+    /**
+     * Migracion de formato (0.5.0): todo fichero de datos en claro de
+     * versiones anteriores se reescribe cifrado. Idempotente; con
+     * bloqueo propio no bloqueante (si otro proceso lo esta haciendo,
+     * se salta y ya lo encontrara hecho). El original en claro solo
+     * se retira tras verificar la copia cifrada.
+     */
+    public static function migrar_formato()
+    {
+        if (self::$formato_migrado) {
+            return;
+        }
+        self::$formato_migrado = true;
+        $dir = self::dir();
+        if (!$dir) {
+            return;
+        }
+        $lock = @fopen($dir . '/.formato.lock', 'c');
+        if (!$lock || !flock($lock, LOCK_EX | LOCK_NB)) {
+            if ($lock) {
+                fclose($lock);
+            }
+            return;
+        }
+        try {
+            // JSON de una pieza.
+            foreach (array('marcas.json', 'cola.json', 'trafico.json') as $name) {
+                foreach (array($dir . '/' . $name, self::protegida($dir . '/' . $name)) as $ruta) {
+                    if (!is_file($ruta)) {
+                        continue;
+                    }
+                    $raw = self::sin_guarda((string) @file_get_contents($ruta));
+                    if (trim($raw) === '' || self::descifrar(trim($raw)) !== false) {
+                        continue; // Ya cifrado.
+                    }
+                    if (json_decode($raw, true) === null) {
+                        continue; // Ni claro legible ni cifrado: no tocar.
+                    }
+                    self::escribir_cifrado($dir . '/' . $name, $raw);
+                }
+            }
+            // Ficheros de lineas (eventos y delta de trafico).
+            foreach (array('eventos.jsonl', 'eventos.jsonl.1', 'eventos.jsonl.2', 'eventos.jsonl.3', 'trafico-delta.jsonl') as $name) {
+                foreach (array($dir . '/' . $name, self::protegida($dir . '/' . $name)) as $ruta) {
+                    if (!is_file($ruta)) {
+                        continue;
+                    }
+                    $lineas = @file($ruta, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
+                    if ($lineas === false) {
+                        continue;
+                    }
+                    $salida = array();
+                    $cambios = false;
+                    foreach ($lineas as $l) {
+                        if (strpos($l, '<?php') === 0) {
+                            continue; // La guarda se repone al escribir.
+                        }
+                        if (self::descifrar($l) !== false) {
+                            $salida[] = $l;
+                            continue;
+                        }
+                        if (json_decode($l, true) === null) {
+                            continue; // Linea ilegible: no se inventa.
+                        }
+                        $c = self::cifrar($l);
+                        if ($c === false) {
+                            $cambios = false;
+                            $salida = array();
+                            break;
+                        }
+                        $salida[] = $c;
+                        $cambios = true;
+                    }
+                    if ($cambios) {
+                        $dest = self::protegida($dir . '/' . $name);
+                        $payload = self::GUARDA . implode("\n", $salida) . "\n";
+                        if (self::atomic($dest, $payload) && $dest !== $ruta) {
+                            @unlink($ruta);
+                        }
+                    }
+                }
+            }
+        } finally {
+            flock($lock, LOCK_UN);
+            fclose($lock);
+        }
+    }
+
+    public static function escribir_json($file, array $value)
+    {
+        $data = wp_json_encode($value);
+        if (!is_string($data)) {
+            return false;
+        }
+        return self::escribir_cifrado($file, $data);
+    }
+
+    /** Semilla unica de la instalacion: nace una vez y no cambia. */
+    public static function semilla()
+    {
+        $s = get_option('vidasede_semilla', '');
+        // Migracion 0.5.0: si la semilla vieja (vsd_) aun existe y la
+        // migracion de opciones no ha corrido, manda la vieja aunque
+        // ya se hubiera creado una nueva en un arranque temprano:
+        // la continuidad de los codigos canario exige LA MISMA.
+        if (!get_option('vidasede_migracion_050')) {
+            $vieja0 = get_option('vsd_semilla', '');
+            if (is_string($vieja0) && strlen($vieja0) >= 32 && $vieja0 !== $s) {
+                update_option('vidasede_semilla', $vieja0, false);
+                return $vieja0;
+            }
+        }
+        if (!is_string($s) || strlen($s) < 32) {
+            // Continuidad: la semilla de las builds vsd_ manda si existe.
+            $vieja = get_option('vsd_semilla', '');
+            if (is_string($vieja) && strlen($vieja) >= 32) {
+                $s = $vieja;
+                update_option('vidasede_semilla', $s, false);
+            } else {
+                try {
+                    $s = bin2hex(random_bytes(16));
+                } catch (Exception $e) {
+                    $s = hash('sha256', uniqid((string) wp_rand(), true) . __DIR__);
+                }
+                update_option('vidasede_semilla', $s, false);
+            }
+        }
+        return $s;
+    }
+
+    /** Dominio canario: subdominio del propio sitio (nunca dominios de terceros). */
+    public static function dominio_canario()
+    {
+        $host = wp_parse_url(home_url(), PHP_URL_HOST);
+        if (!is_string($host) || $host === '') {
+            $host = 'localhost';
+        }
+        return 'clientes.' . $host;
+    }
+
+    /** Codigo corto derivado de la semilla (marcas canario rastreables). */
+    public static function codigo($sal = '')
+    {
+        return substr(hash_hmac('sha256', $sal, self::semilla()), 0, 8);
+    }
+
+    // ---------------------------------------------------------------
+    // Registro de eventos (JSONL cifrado por linea, con rotacion)
+    // ---------------------------------------------------------------
+
+    public static function registrar($tipo, array $datos = array())
+    {
+        $ev = array_merge(array(
+            'id'   => wp_generate_uuid4(),
+            'ts'   => time(),
+            'tipo' => $tipo,
+            'ip'   => self::ip(),
+        ), $datos);
+        $linea = wp_json_encode($ev);
+        if ($linea === false) {
+            return;
+        }
+        self::transaccion('eventos', function ($dir) use ($linea) {
+            $cifrada = self::cifrar($linea);
+            if ($cifrada === false) {
+                self::fallo('No se pudo cifrar el evento. No se guarda texto sin cifrar.');
+                return;
+            }
+            $f = self::protegida($dir . '/eventos.jsonl');
+            clearstatcache(true, $f);
+            if (file_exists($f) && filesize($f) >= self::LOG_MAX) {
+                self::rotar($f);
+            }
+            $payload = (!is_file($f) ? self::GUARDA : '') . $cifrada . "\n";
+            if (@file_put_contents($f, $payload, FILE_APPEND | LOCK_EX) !== strlen($payload)) {
+                self::fallo('No se pudo guardar el evento completo.');
+            }
+            @chmod($f, 0600);
+        });
+        VIDASEDE_Reporter::encolar($ev);
+    }
+
+    /** $f es la ruta protegida (eventos.jsonl.php); las rotaciones son eventos.jsonl.N.php. */
+    private static function rotar($f)
+    {
+        $r = function ($n) use ($f) {
+            return str_replace('.jsonl.php', '.jsonl.' . $n . '.php', $f);
+        };
+        if (file_exists($r(3))) {
+            @unlink($r(3));
+        }
+        if (file_exists($r(2))) {
+            @rename($r(2), $r(3));
+        }
+        if (file_exists($r(1))) {
+            @rename($r(1), $r(2));
+        }
+        @rename($f, $r(1));
+    }
+
+    /** Ultimos N eventos del registro (para el panel del dueño). */
+    public static function ultimos_eventos($n = 20)
+    {
+        $dir = self::dir();
+        if (!$dir) { return array(); }
+        $f = self::protegida($dir . '/eventos.jsonl');
+        if (!file_exists($f) && file_exists($dir . '/eventos.jsonl')) {
+            $f = $dir . '/eventos.jsonl'; // Formato anterior aun sin migrar.
+        }
+        if (!file_exists($f)) {
+            return array();
+        }
+        $lineas = @file($f, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
+        if ($lineas === false) {
+            return array();
+        }
+        $out = array();
+        foreach (array_slice($lineas, -$n) as $l) {
+            $plain = self::descifrar($l);
+            if ($plain === false) {
+                $plain = $l; // Linea anterior en claro.
+            }
+            $d = json_decode($plain, true);
+            if (is_array($d)) {
+                $out[] = $d;
+            }
+        }
+        return array_reverse($out);
+    }
+
+    public static function contar_eventos()
+    {
+        $dir = self::dir();
+        if (!$dir) { return 0; }
+        $f = self::protegida($dir . '/eventos.jsonl');
+        if (!file_exists($f) && file_exists($dir . '/eventos.jsonl')) {
+            $f = $dir . '/eventos.jsonl';
+        }
+        if (!file_exists($f)) {
+            return 0;
+        }
+        $c = 0;
+        $h = @fopen($f, 'r');
+        if ($h) {
+            while (($l = fgets($h)) !== false) {
+                if (strpos($l, '<?php') === 0) {
+                    continue; // La linea de guarda no es un evento.
+                }
+                if (trim($l) !== '') {
+                    $c++;
+                }
+            }
+            fclose($h);
+        }
+        return $c;
+    }
+
+    public static function ip()
+    {
+        $ip = isset($_SERVER['REMOTE_ADDR']) ? sanitize_text_field(wp_unslash($_SERVER['REMOTE_ADDR'])) : '';
+        // Solo una IP valida puede marcarse, guardarse o viajar a la red:
+        // cualquier otra cosa que llegue en REMOTE_ADDR se descarta.
+        return filter_var($ip, FILTER_VALIDATE_IP) ? $ip : '';
+    }
+
+    /** Una IP valida (v4 o v6), recortada; cadena vacia si no lo es. */
+    public static function ip_valida($ip)
+    {
+        if (!is_string($ip)) { return ''; }
+        $ip = trim($ip);
+        return filter_var($ip, FILTER_VALIDATE_IP) ? $ip : '';
+    }
+
+    /** Metadatos de una contraseña intentada: NUNCA la contraseña. */
+    public static function pw_meta($pw, $id = '')
+    {
+        $pw = (string) $pw;
+        return array(
+            'pw_len'       => strlen($pw),
+            'pw_equals_id' => ($id !== '' && $pw === $id) ? 1 : 0,
+            'pw_has_digit' => preg_match('/\d/', $pw) ? 1 : 0,
+            'pw_has_alpha' => preg_match('/[A-Za-z]/', $pw) ? 1 : 0,
+        );
+    }
+
+    // ---------------------------------------------------------------
+    // Marcas (IPs) y lista blanca — marcas.json cifrado, con bloqueo
+    // ---------------------------------------------------------------
+
+    private static function leer_marcas()
+    {
+        $dir = self::dir();
+        if (!$dir) { return array('ips' => array(), 'blanca' => array(), 'red' => array()); }
+        $d = self::leer_json($dir . '/marcas.json');
+        if (!is_array($d) || !isset($d['ips'], $d['blanca'])) {
+            return array('ips' => array(), 'blanca' => array(), 'red' => array());
+        }
+        if (!isset($d['red']) || !is_array($d['red'])) {
+            $d['red'] = array(); // instalaciones anteriores a la 0.3.0
+        }
+        return $d;
+    }
+
+    /**
+     * Sustituye la cuarentena de red por la del paquete vigente
+     * (la central manda; lo caducado se descarta aqui mismo).
+     */
+    public static function sincronizar_red(array $ips, $tope = 500)
+    {
+        $tope = max(1, (int) $tope);
+        $limpias = array();
+        foreach ($ips as $e) {
+            if (!is_array($e) || empty($e['ip']) || empty($e['hasta'])) { continue; }
+            $ip = (string) $e['ip'];
+            if (!filter_var($ip, FILTER_VALIDATE_IP)) { continue; }
+            $hasta = (int) $e['hasta'];
+            if ($hasta > time()) {
+                $limpias[$ip] = $hasta;
+            }
+            if (count($limpias) >= $tope) { break; }
+        }
+        self::cambiar_marcas(function (&$m) use ($limpias) {
+            $m['red'] = $limpias;
+        });
+        return count($limpias);
+    }
+
+    public static function total_red()
+    {
+        $m = self::leer_marcas();
+        $n = 0;
+        foreach ((array) $m['red'] as $hasta) {
+            if ((int) $hasta > time()) { $n++; }
+        }
+        return $n;
+    }
+
+    private static function cambiar_marcas(callable $fn)
+    {
+        return self::transaccion('marcas', function ($dir) use ($fn) {
+            $m = self::leer_marcas();
+            $result = $fn($m);
+            self::escribir_json($dir . '/marcas.json', $m);
+            return $result;
+        });
+    }
+
+    public static function en_blanca($ip)
+    {
+        $m = self::leer_marcas();
+        $fecha = isset($m['blanca'][$ip]) ? (int) $m['blanca'][$ip] : 0;
+        return $fecha > time() - 24 * HOUR_IN_SECONDS;
+    }
+
+    public static function bendecir_ip($ip)
+    {
+        if (!filter_var($ip, FILTER_VALIDATE_IP)) { return; }
+        self::cambiar_marcas(function (&$m) use ($ip) {
+            $m['blanca'][$ip] = time();
+            unset($m['ips'][$ip]);
+        });
+    }
+
+    public static function anotar_fallo($ip, $ventana_seg)
+    {
+        if (!filter_var($ip, FILTER_VALIDATE_IP)) { return 0; }
+        $res = self::cambiar_marcas(function (&$m) use ($ip, $ventana_seg) {
+            $now = time();
+            if (!isset($m['ips'][$ip])) {
+                $m['ips'][$ip] = array('fallos' => array(), 'hasta' => 0, 'toques' => 0);
+            }
+            $d = &$m['ips'][$ip];
+            $d['fallos'][] = $now;
+            $d['toques'] = (int) $d['toques'] + 1;
+            $d['fallos'] = array_slice(array_values(array_filter($d['fallos'], function ($t) use ($now, $ventana_seg) {
+                return (int) $t >= $now - $ventana_seg;
+            })), -100);
+            // Limite de memoria por IP; limpiar entradas antiguas.
+            foreach ($m['ips'] as $key => $item) {
+                if (($item['hasta'] ?? 0) < $now && empty(array_filter((array) ($item['fallos'] ?? array()), function ($t) use ($now) { return $t > $now - 86400; }))) {
+                    unset($m['ips'][$key]);
+                }
+            }
+            return count($d['fallos']);
+        });
+        return (int) $res;
+    }
+
+    public static function marcar($ip, $horas)
+    {
+        if (!filter_var($ip, FILTER_VALIDATE_IP)) { return; }
+        self::cambiar_marcas(function (&$m) use ($ip, $horas) {
+            if (!isset($m['ips'][$ip])) {
+                $m['ips'][$ip] = array('fallos' => array(), 'hasta' => 0, 'toques' => 0);
+            }
+            $m['ips'][$ip]['hasta'] = time() + min(720, max(1, (int) $horas)) * HOUR_IN_SECONDS;
+        });
+    }
+
+    public static function esta_marcada($ip)
+    {
+        if (!$ip || self::en_blanca($ip)) { return false; }
+        $m = self::leer_marcas();
+        if (isset($m['ips'][$ip]) && (int) $m['ips'][$ip]['hasta'] > time()) {
+            return true;
+        }
+        // Cuarentena de red (0.3.0): la lista blanca del dueño manda
+        // tambien sobre la red — ya se comprobo arriba.
+        return isset($m['red'][$ip]) && (int) $m['red'][$ip] > time();
+    }
+
+    public static function fallos_en_ventana($ip, $ventana_seg)
+    {
+        $m = self::leer_marcas();
+        if (empty($m['ips'][$ip]['fallos'])) { return 0; }
+        $lim = time() - $ventana_seg;
+        return count(array_filter($m['ips'][$ip]['fallos'], function ($t) use ($lim) { return $t >= $lim; }));
+    }
+
+    public static function ips_marcadas()
+    {
+        $m = self::leer_marcas();
+        $out = array();
+        foreach ((array) $m['ips'] as $ip => $d) {
+            if ((int) $d['hasta'] > time()) {
+                $out[$ip] = $d;
+            }
+        }
+        return $out;
+    }
+
+    public static function total_blanca()
+    {
+        $m = self::leer_marcas();
+        return count(array_filter((array) $m['blanca'], function ($t) { return (int) $t > time() - DAY_IN_SECONDS; }));
+    }
+
+    public static function vaciar_marcas()
+    {
+        self::cambiar_marcas(function (&$m) { $m['ips'] = array(); });
+    }
+}

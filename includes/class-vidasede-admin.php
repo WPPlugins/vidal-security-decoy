@@ -1,0 +1,460 @@
+<?php
+/**
+ * Vidal Security Decoy — panel del dueño.
+ *
+ * Una pantalla honesta: que hace la trampa, que ha cazado, que IPs estan
+ * marcadas, y los ajustes. La licencia FREE se activa con el aviso del
+ * modulo contador: aqui solo se muestra su estado.
+ */
+
+if (!defined('ABSPATH')) {
+    exit;
+}
+
+class VIDASEDE_Admin
+{
+    /** Canje de llaves Pro en la central (la misma base que el contador). */
+    const URL_CLAVE = 'https://v8.vidalbooking.com/flow/contador/clave';
+
+    public static function registrar_menu()
+    {
+        add_menu_page(
+            'Vidal Security Decoy',
+            'Vidal Decoy',
+            'manage_options',
+            'vidal-security-decoy',
+            array(__CLASS__, 'pagina'),
+            'dashicons-hidden',
+            81
+        );
+    }
+
+    public static function guardar_ajustes()
+    {
+        if (!current_user_can('manage_options')) {
+            wp_die('Sin permisos.');
+        }
+        check_admin_referer('vidasede_ajustes');
+        if (isset($_POST['vidasede_limpiar_marcas'])) {
+            VIDASEDE_Store::vaciar_marcas();
+            $msg = 'limpiadas';
+        } elseif (isset($_POST['vidasede_puerta_regenerar'])) {
+            update_option(VIDASEDE_Door::OPT_RESCATE, VIDASEDE_Door::nueva_clave_rescate(), false);
+            $msg = 'rescate';
+        } else {
+            $umbral = isset($_POST['vidasede_umbral']) ? (int) $_POST['vidasede_umbral'] : 5;
+            update_option('vidasede_umbral', max(2, min(20, $umbral)), false);
+            update_option('vidasede_tarpit', !empty($_POST['vidasede_tarpit']) ? 1 : 0, false);
+            update_option('vidasede_reportar', !empty($_POST['vidasede_reportar']) ? 1 : 0, false);
+            update_option('vidasede_alertas', !empty($_POST['vidasede_alertas']) ? 1 : 0, false);
+            update_option('vidasede_escudo', !empty($_POST['vidasede_escudo']) ? 1 : 0, false);
+            $msg = 'ok';
+            // La puerta secreta: el slug se valida antes de guardar nada.
+            if (isset($_POST['vidasede_puerta_present'])) {
+                $slug = VIDASEDE_Door::sanear_slug(isset($_POST['vidasede_puerta_slug']) ? (string) wp_unslash($_POST['vidasede_puerta_slug']) : '');
+                $quiere = !empty($_POST['vidasede_puerta_activa']);
+                if ($quiere && !VIDASEDE_Door::slug_valido($slug)) {
+                    $msg = 'puerta_error';
+                } else {
+                    update_option(VIDASEDE_Door::OPT_SLUG, $slug, false);
+                    update_option(VIDASEDE_Door::OPT_ACTIVA, $quiere ? 1 : 0, false);
+                    if ($quiere) {
+                        VIDASEDE_Door::rescate(); // asegura que la llave de rescate existe
+                        $msg = 'puerta_ok';
+                    }
+                }
+            }
+        }
+        wp_safe_redirect(admin_url('admin.php?page=vidal-security-decoy&vidasede=' . $msg));
+        exit;
+    }
+
+    /** Lista negra manual: el dueño marca una IP desde el panel. */
+    public static function marcar_ip()
+    {
+        if (!current_user_can('manage_options')) {
+            wp_die('Sin permisos.');
+        }
+        check_admin_referer('vidasede_marcar_ip');
+        $ip = VIDASEDE_Store::ip_valida(isset($_POST['vidasede_ip']) ? sanitize_text_field(wp_unslash($_POST['vidasede_ip'])) : '');
+        $horas = isset($_POST['vidasede_horas']) ? (int) $_POST['vidasede_horas'] : 720;
+        if (!in_array($horas, array(24, 168, 720), true)) {
+            $horas = 720;
+        }
+        if ($ip === '') {
+            wp_safe_redirect(admin_url('admin.php?page=vidal-security-decoy&vidasede=ip_invalida'));
+            exit;
+        }
+        VIDASEDE_Store::marcar($ip, $horas);
+        VIDASEDE_Store::registrar('ip_marcada', array('detalle' => 'manual'));
+        wp_safe_redirect(admin_url('admin.php?page=vidal-security-decoy&vidasede=marcada'));
+        exit;
+    }
+
+    // ---------------------------------------------------------------
+    // Licencia Pro con llave (0.4.2)
+    // ---------------------------------------------------------------
+
+    /**
+     * Limpia lo que pega el dueño: mayúsculas y fuera espacios/saltos
+     * (las llaves llegan por correo y se pegan con de todo). Pura.
+     */
+    public static function sanear_clave_pro($cruda)
+    {
+        $c = strtoupper((string) $cruda);
+        return (string) preg_replace('/\s+/', '', $c);
+    }
+
+    /**
+     * Formato de llave Pro: VSDP-XXXXXX-XXXXXX-XXXXXX, alfabeto sin
+     * caracteres confusos (0/O/1/I). Función pura, sin efectos.
+     */
+    public static function clave_pro_valida($clave)
+    {
+        return is_string($clave)
+            && preg_match('/^VSDP-[A-HJ-NP-Z2-9]{6}-[A-HJ-NP-Z2-9]{6}-[A-HJ-NP-Z2-9]{6}$/', $clave) === 1;
+    }
+
+    /**
+     * El dueño pega su llave: se valida contra la central presentando la
+     * licencia del sensor; si la central liga la llave a este sitio y
+     * devuelve plan pro, el plan se escribe en los datos del contador
+     * (el mismo sitio donde lo escribe el latido) y es_pro() lo ve al
+     * instante, sin esperar al latido semanal.
+     */
+    public static function activar_pro()
+    {
+        if (!current_user_can('manage_options')) {
+            wp_die('Sin permisos.');
+        }
+        check_admin_referer('vidasede_activar_pro');
+        $base = admin_url('admin.php?page=vidal-security-decoy&vidasede=');
+        $clave = self::sanear_clave_pro(isset($_POST['vidasede_clave_pro']) ? sanitize_text_field(wp_unslash($_POST['vidasede_clave_pro'])) : '');
+        if (!self::clave_pro_valida($clave)) {
+            wp_safe_redirect($base . 'pro_formato');
+            exit;
+        }
+        $cont = get_option('vidal_contador_vidal-security-decoy', array());
+        if (!is_array($cont) || empty($cont['licencia']) || empty($cont['id'])) {
+            wp_safe_redirect($base . 'pro_sin_licencia');
+            exit;
+        }
+        $resp = wp_remote_post(self::URL_CLAVE, array(
+            'timeout' => 10,
+            'headers' => array('Content-Type' => 'application/json'),
+            'body'    => wp_json_encode(array(
+                'plugin'   => 'vidal-security-decoy',
+                'sitio'    => home_url(),
+                'id'       => $cont['id'],
+                'licencia' => $cont['licencia'],
+                'clave'    => $clave,
+            )),
+        ));
+        if (is_wp_error($resp)) {
+            wp_safe_redirect($base . 'pro_error');
+            exit;
+        }
+        $res = json_decode(wp_remote_retrieve_body($resp), true);
+        if (is_array($res) && isset($res['plan']) && $res['plan'] === 'pro') {
+            $cont['plan'] = 'pro';
+            $cont['clave_pro'] = $clave;
+            update_option('vidal_contador_vidal-security-decoy', $cont, false);
+            wp_safe_redirect($base . 'pro_ok');
+            exit;
+        }
+        $err = (is_array($res) && isset($res['error'])) ? (string) $res['error'] : '';
+        if ($err === 'invalida') {
+            $msg = 'pro_invalida';
+        } elseif ($err === 'en_uso') {
+            $msg = 'pro_en_uso';
+        } elseif ($err === 'licencia_invalida') {
+            $msg = 'pro_sin_licencia';
+        } else {
+            $msg = 'pro_error';
+        }
+        wp_safe_redirect($base . $msg);
+        exit;
+    }
+
+    public static function pagina()
+    {
+        if (!current_user_can('manage_options')) {
+            return;
+        }
+        $recientes = VIDASEDE_Store::ultimos_eventos(400); // mas nuevos primero
+        $total = VIDASEDE_Store::contar_eventos();
+        $conteo = array();
+        foreach ($recientes as $e) {
+            $t = $e['tipo'] ?? '?';
+            $conteo[$t] = ($conteo[$t] ?? 0) + 1;
+        }
+        $marcadas = VIDASEDE_Store::ips_marcadas();
+        $cont = get_option('vidal_contador_vidal-security-decoy', array());
+        $lic = is_array($cont) && !empty($cont['licencia']);
+        $pro = class_exists('VIDASEDE_Pro') && VIDASEDE_Pro::es_pro();
+        $umbral = (int) get_option('vidasede_umbral', 5);
+
+        // Distintivo de plan (0.4.8): pastilla calculada del mismo
+        // estado real que la línea «Licencia:» de abajo — plan pro
+        // activo → «PRO»; licencia free activa → «FREE»; sin
+        // licencia → «SIN ACTIVAR». Solo la etiqueta del plan.
+        if ($pro) {
+            $plan_label = 'PRO';
+            $plan_style = 'background:#ffb02e;color:#0c1c33;border:1px solid #d98f06;';
+        } elseif ($lic) {
+            $plan_label = 'FREE';
+            $plan_style = 'background:rgba(53,182,255,.14);color:#0b6ea8;border:1px solid rgba(53,182,255,.55);';
+        } else {
+            $plan_label = 'SIN ACTIVAR';
+            $plan_style = 'background:#eef1f5;color:#66738a;border:1px solid #d4dbe4;';
+        }
+        $plan_badge = '<p style="margin:0 0 10px;"><span style="display:inline-block;border-radius:999px;'
+            . 'padding:7px 20px;font-size:15px;font-weight:800;letter-spacing:.03em;white-space:nowrap;'
+            . $plan_style . '">' . $plan_label . '</span></p>';
+
+        echo '<div class="wrap"><h1>Vidal Security Decoy</h1>';
+        if (!VIDASEDE_Store::dir()) {
+            echo '<div class="notice notice-error"><p>No hay almacenamiento escribible para la evidencia (ni fuera de la raíz pública ni en la carpeta protegida). El registro y las marcas están deshabilitados; la puerta secreta y el login falso siguen funcionando.</p></div>';
+        } elseif (VIDASEDE_Store::ubicacion() === 'protegida') {
+            echo '<div class="notice notice-info"><p>La evidencia se guarda en la carpeta protegida <code>wp-content/vsd-data</code> (denegada por .htaccess), porque este servidor no permite escribir fuera de la raíz pública. La trampa funciona con normalidad.</p></div>';
+        }
+        if (isset($_GET['vidasede']) && $_GET['vidasede'] === 'ok') {
+            echo '<div class="notice notice-success is-dismissible"><p>Ajustes guardados.</p></div>';
+        }
+        if (isset($_GET['vidasede']) && $_GET['vidasede'] === 'limpiadas') {
+            echo '<div class="notice notice-success is-dismissible"><p>Marcas borradas: ninguna IP queda desviada al espejismo.</p></div>';
+        }
+        if (isset($_GET['vidasede']) && $_GET['vidasede'] === 'puerta_ok') {
+            echo '<div class="notice notice-success is-dismissible"><p><strong>Puerta secreta guardada.</strong> A partir de ahora tu login real vive en la dirección secreta de abajo; la de siempre (wp-login.php) muestra el login del señuelo. Guárdate la dirección secreta y la de rescate.</p></div>';
+        }
+        if (isset($_GET['vidasede']) && $_GET['vidasede'] === 'puerta_error') {
+            echo '<div class="notice notice-error is-dismissible"><p><strong>Slug no válido:</strong> usa de 3 a 48 caracteres, solo minúsculas, números y guiones (sin empezar ni terminar en guion), y que no sea una ruta reservada de WordPress (wp-admin, login, admin…). La puerta no se ha activado.</p></div>';
+        }
+        if (isset($_GET['vidasede']) && $_GET['vidasede'] === 'rescate') {
+            echo '<div class="notice notice-success is-dismissible"><p>Nueva llave de rescate generada: la anterior ya no funciona. La dirección de rescate nueva está abajo.</p></div>';
+        }
+        if (isset($_GET['vidasede']) && $_GET['vidasede'] === 'marcada') {
+            echo '<div class="notice notice-success is-dismissible"><p><strong>IP marcada:</strong> a partir de ahora esa dirección va directa al espejismo (y si tienes el Modo Escudo activo, queda bloqueada de verdad).</p></div>';
+        }
+        if (isset($_GET['vidasede']) && $_GET['vidasede'] === 'ip_invalida') {
+            echo '<div class="notice notice-error is-dismissible"><p><strong>Eso no parece una IP válida.</strong> Escribe la dirección tal cual, por ejemplo 203.0.113.7.</p></div>';
+        }
+        if (isset($_GET['vidasede']) && $_GET['vidasede'] === 'pro_ok') {
+            echo '<div class="notice notice-success is-dismissible"><p><strong>¡Pro activo!</strong> Tu llave quedó ligada a este sitio: alertas en vivo, cuarentena cada hora, Modo Escudo, trampa extra y exportación forense ya están disponibles en esta pantalla.</p></div>';
+        }
+        if (isset($_GET['vidasede']) && $_GET['vidasede'] === 'pro_formato') {
+            echo '<div class="notice notice-error is-dismissible"><p><strong>Esa llave no tiene el formato correcto.</strong> Tiene que ser como VSDP-XXXXXX-XXXXXX-XXXXXX, tal y como te llegó. Revisa que no falte ningún trozo al pegarla.</p></div>';
+        }
+        if (isset($_GET['vidasede']) && $_GET['vidasede'] === 'pro_invalida') {
+            echo '<div class="notice notice-error is-dismissible"><p><strong>Llave no válida:</strong> la central no reconoce esa llave. Comprueba que la copiaste entera y sin cambiar ningún carácter; si sigue fallando, escríbenos por el ticket de soporte de aquí abajo.</p></div>';
+        }
+        if (isset($_GET['vidasede']) && $_GET['vidasede'] === 'pro_en_uso') {
+            echo '<div class="notice notice-error is-dismissible"><p><strong>Esa llave ya está en uso en otro sitio.</strong> Cada llave Pro vale para un solo sitio. Si la instalaste en otra web tuya y quieres moverla, escríbenos por el ticket de soporte y la liberamos.</p></div>';
+        }
+        if (isset($_GET['vidasede']) && $_GET['vidasede'] === 'pro_sin_licencia') {
+            echo '<div class="notice notice-warning is-dismissible"><p><strong>Primero activa tu licencia FREE</strong> (botón en la tarjeta de arriba): la llave Pro se amarra a la identidad de tu sensor, y sin licencia FREE la central no puede validarla.</p></div>';
+        }
+        if (isset($_GET['vidasede']) && $_GET['vidasede'] === 'pro_error') {
+            echo '<div class="notice notice-warning is-dismissible"><p><strong>No se pudo contactar con la central de licencias.</strong> Tu llave no se ha gastado: inténtalo de nuevo en un rato.</p></div>';
+        }
+
+        echo '<div class="card" style="max-width:860px;padding:16px 20px;">'
+            . '<h2 style="margin-top:0;">La trampa está activa</h2>'
+            . '<p>Cuando una IP acumula <strong>' . esc_html((string) $umbral) . ' contraseñas fallidas</strong> en 10 minutos, '
+            . 'sus siguientes intentos «entran»… a un panel falso con datos inventados. El panel de verdad nunca se mueve '
+            . 'y una contraseña <strong>correcta siempre entra al panel real</strong>: la trampa es solo para quien adivina.</p>'
+            . '<p>Todo lo que el atacante ve es mentira generada en tu servidor, con correos cebo únicos de esta '
+            . 'instalación bajo <code>' . esc_html(VIDASEDE_Store::dominio_canario()) . '</code>. Las contraseñas que prueba '
+            . 'se registran solo como datos (longitud y composición), nunca en claro. IPs de confianza (con un login '
+            . 'real completado): <strong>' . esc_html((string) VIDASEDE_Store::total_blanca()) . '</strong>.</p>'
+            . $plan_badge // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Plan badge HTML built by the plugin itself from fixed internal plan labels; it contains no user input.
+            . '<p><strong>Licencia:</strong> ' . ($pro
+                ? '<span style="color:#008a20;"><strong>PRO activa</strong></span> — alertas en vivo, cuarentena cada hora y paquete extendido, Modo Escudo disponible, trampa extra y exportación forense.'
+                : ($lic
+                ? 'FREE activa — esta instalación cuenta y sus eventos pueden viajar a la red de Vidal.'
+                : 'sin activar — la trampa funciona igual en local; actívala aquí mismo para sumar el conteo y dar identidad a tu sensor en la red de Vidal.'))
+            . '<br><strong>Eventos en cola para la red:</strong> ' . esc_html((string) VIDASEDE_Reporter::pendientes())
+            . ' <span style="color:#666;">(viajan solos a la central dos veces al día; si la central cae, esperan aquí y la trampa no depende de nadie)</span>'
+            . '<br><strong>Red de señuelos:</strong> ' . ((int) get_option('vidasede_red_ultima', 0)
+                ? 'este sitio aplica la cuarentena de la red: <strong>' . esc_html((string) VIDASEDE_Store::total_red()) . ' IP(s)</strong> condenadas por la red entera (último paquete: ' . esc_html(gmdate('Y-m-d H:i', (int) get_option('vidasede_red_ultima', 0))) . ' UTC).'
+                : 'aún sin recibir el primer paquete de cuarentena (llega solo, una vez al día, mientras el reporte a la red esté activo).')
+            . '</p>'
+            . ($lic ? '' :
+                '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" style="margin:2px 0 4px;">'
+                . '<input type="hidden" name="action" value="vidal_contador_activar">'
+                . wp_nonce_field('vidal_contador_activar_vidal-security-decoy') // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- wp_nonce_field() output is generated by WordPress core and must be printed unescaped.
+                . '<button type="submit" class="button button-primary">Activar licencia FREE</button> '
+                . '<span style="color:#666;">Gratis, sin tarjeta y opcional: solo viajan la URL de tu sitio, el nombre del plugin y su versión — ni correos, ni usuarios, ni contenido. El plugin funciona completo actives o no.</span>'
+                . '</form>')
+            . '</div>';
+
+        // ---- Soporte por ticket (0.3.2) ----
+        $ticket_url = add_query_arg(array(
+            'site' => home_url(),
+            'v'    => VIDASEDE_VERSION,
+            'lang' => 'es',
+        ), 'https://vidalforensics.com/decoy-support.html');
+        echo '<div class="card" style="max-width:860px;padding:16px 20px;">'
+            . '<h2 style="margin-top:0;">Soporte</h2>'
+            . '<p>¿Algo no cuadra o tienes una duda? Abre un ticket y te respondemos <strong>por correo</strong>: '
+            . 'tu sitio y la versión del plugin se rellenan solos en el formulario. Sin teléfonos ni registros raros.</p>'
+            . '<p><a class="button button-primary" href="' . esc_url($ticket_url) . '" target="_blank" rel="noopener">Abrir un ticket de soporte</a></p>'
+            . '</div>';
+
+        // ---- Licencia Pro con llave (0.4.2) ----
+        echo '<div class="card" style="max-width:860px;padding:16px 20px;">'
+            . '<h2 style="margin-top:0;">🔑 Licencia Pro</h2>';
+        if ($pro) {
+            $mascara = '';
+            if (is_array($cont) && !empty($cont['clave_pro'])) {
+                $mascara = substr((string) $cont['clave_pro'], 0, 9) . '••••';
+            }
+            echo '<p><span style="color:#008a20;"><strong>Pro activo en este sitio.</strong></span> '
+                . ($mascara !== ''
+                    ? 'Llave ligada: <code>' . esc_html($mascara) . '</code>. '
+                    : 'La activación llegó desde la central de Vidal. ')
+                . 'Las alertas, el Modo Escudo y la exportación del registro están en los ajustes y secciones de esta misma pantalla.</p>';
+        } elseif (!$lic) {
+            echo '<p>El Pro se activa con una <strong>llave de licencia</strong>: la recibes al contratarlo '
+                . '(<strong>$4.99/mes</strong> por sitio, o <strong>incluido</strong> en cualquier plan de pago de Vidal Security AI). '
+                . 'La llave se valida contra la central de Vidal y queda <strong>ligada a este sitio</strong>: nadie más puede usarla.</p>'
+                . '<p>Para pegar tu llave primero necesitas la <strong>licencia FREE activa</strong> — es la identidad de tu sensor '
+                . 'y la llave se amarra a ella. Actívala con el botón «Activar licencia FREE» de la primera tarjeta (un clic, sin tarjeta) y vuelve aquí.</p>';
+        } else {
+            echo '<p>¿Ya tienes tu llave Pro? Pégala aquí: se valida contra la central de Vidal y queda '
+                . '<strong>ligada a este sitio</strong> (una llave, un sitio). El Pro se enciende al momento: alertas en vivo, '
+                . 'cuarentena cada hora, Modo Escudo, trampa extra y exportación forense.</p>'
+                . '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" style="margin:2px 0 4px;">'
+                . '<input type="hidden" name="action" value="vidasede_activar_pro">'
+                . wp_nonce_field('vidasede_activar_pro', '_wpnonce', true, false) // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- wp_nonce_field() output is generated by WordPress core and must be printed unescaped.
+                . '<input type="text" name="vidasede_clave_pro" size="30" placeholder="VSDP-XXXXXX-XXXXXX-XXXXXX" autocomplete="off" spellcheck="false" style="font-family:monospace;"> '
+                . '<button type="submit" class="button button-primary">Activar Pro</button></form>'
+                . '<p style="color:#666;margin-bottom:0;">Sin llave todavía: <strong>$4.99/mes</strong> por sitio, o incluido en cualquier plan de pago de '
+                . '<a href="https://vidaldigitalmiami.com/vidal-security-ai.html" target="_blank" rel="noopener">Vidal Security AI</a>. '
+                . 'Detalles en <a href="https://vidalforensics.com/decoy.html" target="_blank" rel="noopener">vidalforensics.com/decoy.html</a>.</p>';
+        }
+        echo '</div>';
+
+        // ---- La puerta secreta (0.2) ----
+        $puerta_on = VIDASEDE_Door::activa();
+        $slug_guardado = VIDASEDE_Door::slug();
+        $sugerido = 'acceso-' . VIDASEDE_Store::codigo('puerta');
+        echo '<div class="card" style="max-width:860px;padding:16px 20px;">'
+            . '<h2 style="margin-top:0;">🚪 La puerta secreta ' . ($puerta_on ? '— <span style="color:#008a20;">ACTIVA</span>' : '— apagada') . '</h2>';
+        if (function_exists('is_multisite') && is_multisite()) {
+            echo '<p>Este sitio es una red multisite: la puerta no se activa ahí, porque la red comparte el login y sus rutas. La trampa por IP sigue funcionando.</p>';
+        } elseif ($puerta_on) {
+            echo '<p>Tu login real ya no está donde todo el mundo lo busca. Vive aquí, y solo tú conoces esta dirección:</p>'
+                . '<p><strong>🔑 Tu puerta:</strong> <a href="' . esc_url(VIDASEDE_Door::url_puerta()) . '">' . esc_html(VIDASEDE_Door::url_puerta()) . '</a></p>'
+                . '<p>Quien vaya a la puerta de siempre (<code>/wp-login.php</code>) sin una sesión real abierta se encuentra el <strong>login falso</strong>: cualquier contraseña «entra»… al espejismo. Si ya estás dentro de WordPress, la puerta clásica sigue siendo la de verdad para ti.</p>'
+                . '<p><strong>🛟 Rescate:</strong> si pierdes la dirección secreta, esta otra abre el login real una vez identificado el navegador: <a href="' . esc_url(VIDASEDE_Door::url_rescate()) . '">' . esc_html(VIDASEDE_Door::url_rescate()) . '</a> Guárdala como oro: es una llave. Y la red de seguridad final: desactivar este plugin (o renombrar su carpeta por FTP) apaga la puerta y todo vuelve a la normalidad.</p>';
+        } else {
+            echo '<p>La carpeta <code>wp-admin</code> no se puede renombrar en WordPress, pero la puerta que usan los atacantes es el <strong>login</strong>, y esa sí se mueve. Activa la puerta y elige tu slug: el login real pasa a vivir en <code>' . esc_html(home_url('/' . ($slug_guardado !== '' ? $slug_guardado : $sugerido))) . '</code> y la puerta de siempre (<code>/wp-login.php</code>) se convierte en el login falso del señuelo. Con sesión real abierta, nada cambia para ti.</p>';
+        }
+        echo '</div>';
+
+        // ---- Tráfico real (0.4.5) ----
+        VIDASEDE_Trafico::bloque_panel();
+
+        echo '<h2>Actividad registrada (' . esc_html((string) $total) . ' eventos en el registro)</h2>';
+        if (!$conteo) {
+            echo '<p>Todavía nada: nadie ha mordido el anzuelo.</p>';
+        } else {
+            echo '<table class="widefat striped" style="max-width:560px;"><tbody>';
+            foreach ($conteo as $t => $n) {
+                echo '<tr><td>' . esc_html($t) . '</td><td><strong>' . esc_html((string) $n) . '</strong></td></tr>';
+            }
+            echo '</tbody></table>';
+        }
+
+        echo '<h2>IPs marcadas ahora mismo (' . esc_html((string) count($marcadas)) . ')</h2>';
+        if (!$marcadas) {
+            echo '<p>Ninguna.</p>';
+        } else {
+            echo '<table class="widefat striped" style="max-width:680px;"><thead><tr><th>IP</th><th>Intentos</th><th>Fallos en ventana</th><th>Marcada hasta</th></tr></thead><tbody>';
+            foreach ($marcadas as $ip => $v) {
+                echo '<tr><td>' . esc_html($ip) . '</td><td>' . esc_html((string) ($v['toques'] ?? 0)) . '</td>'
+                    . '<td>' . esc_html((string) count((array) ($v['fallos'] ?? array()))) . '</td>'
+                    . '<td>' . esc_html(date_i18n('Y-m-d H:i', (int) ($v['hasta'] ?? 0))) . '</td></tr>';
+            }
+            echo '</tbody></table>';
+        }
+
+        echo '<h2>Marcar una IP a mano (lista negra)</h2>'
+            . '<p style="max-width:860px;">¿Ves una IP sospechosa en tus registros? Márcala aquí sin esperar a que falle contraseñas: '
+            . 'desde ese momento entra directa al espejismo, y con el Modo Escudo activo queda bloqueada de verdad. '
+            . 'Tu propia IP nunca se marca por accidente: si entras con la contraseña correcta, quedas bendecido como siempre.</p>'
+            . '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '">'
+            . '<input type="hidden" name="action" value="vidasede_marcar_ip">'
+            . wp_nonce_field('vidasede_marcar_ip', '_wpnonce', true, false) // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- wp_nonce_field() output is generated by WordPress core and must be printed unescaped.
+            . '<input type="text" name="vidasede_ip" size="18" placeholder="203.0.113.7" pattern="[0-9a-fA-F.:]+"> '
+            . '<select name="vidasede_horas">'
+            . '<option value="24">24 horas</option>'
+            . '<option value="168">7 días</option>'
+            . '<option value="720" selected>30 días</option>'
+            . '</select> '
+            . '<button type="submit" class="button">Marcar esta IP</button></form>';
+
+        echo '<h2>Últimos eventos</h2>';
+        $ultimos = array_slice($recientes, 0, 20);
+        if (!$ultimos) {
+            echo '<p>Sin eventos.</p>';
+        } else {
+            echo '<table class="widefat striped" style="max-width:860px;"><thead><tr><th>Hora</th><th>Tipo</th><th>IP</th><th>Detalle</th></tr></thead><tbody>';
+            foreach ($ultimos as $e) {
+                $det = $e['ruta'] ?? ($e['usuario'] ?? ($e['detalle'] ?? ''));
+                if (($e['tipo'] ?? '') === 'espejismo_login') {
+                    // El momento de la caza: la IP marcada «entró» al
+                    // espejismo probando una contraseña. En rojo, para que
+                    // el dueño lo vea de un vistazo sin leer la lista.
+                    echo '<tr style="background:#fdecec;"><td>' . esc_html(date_i18n('m-d H:i', (int) ($e['ts'] ?? 0))) . '</td>'
+                        . '<td><strong style="color:#b32d2e;">🔴 ENTRÓ AL ESPEJISMO</strong> <span style="color:#666;">(espejismo_login)</span></td>'
+                        . '<td><strong style="color:#b32d2e;">' . esc_html($e['ip'] ?? '') . '</strong></td><td>' . esc_html((string) $det) . '</td></tr>';
+                } else {
+                    echo '<tr><td>' . esc_html(date_i18n('m-d H:i', (int) ($e['ts'] ?? 0))) . '</td><td>' . esc_html($e['tipo'] ?? '') . '</td>'
+                        . '<td>' . esc_html($e['ip'] ?? '') . '</td><td>' . esc_html((string) $det) . '</td></tr>';
+                }
+            }
+            echo '</tbody></table>';
+        }
+
+        echo '<h2>Ajustes</h2><form method="post" action="' . esc_url(admin_url('admin-post.php')) . '">'
+            . '<input type="hidden" name="action" value="vidasede_guardar_ajustes">'
+            . wp_nonce_field('vidasede_ajustes', '_wpnonce', true, false) // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- wp_nonce_field() output is generated by WordPress core and must be printed unescaped.
+            . '<table class="form-table"><tr><th>Fallos para marcar una IP</th><td><input type="number" name="vidasede_umbral" min="2" max="20" value="' . esc_attr((string) $umbral) . '"> <span class="description">en una ventana de 10 minutos; la marca dura 24 horas</span></td></tr>'
+            . '<tr><th>Freno progresivo (tarpit)</th><td><label><input type="checkbox" name="vidasede_tarpit" value="1"' . checked(1, (int) get_option('vidasede_tarpit', 1), false) . '> Responder cada vez más lento a quien insiste (tope 3 segundos)</label></td></tr>'
+            . '<tr><th>Reportar a la red</th><td><label><input type="checkbox" name="vidasede_reportar" value="1"' . checked(1, (int) get_option('vidasede_reportar', 1), false) . '> Enviar los eventos de la trampa (IP, rutas y metadatos del intento, nunca contraseñas) a la central de Vidal (requiere licencia FREE activa)</label></td></tr>'
+            . '<tr><th>Puerta secreta</th><td><input type="hidden" name="vidasede_puerta_present" value="1"><label><input type="checkbox" name="vidasede_puerta_activa" value="1"' . checked(1, (int) get_option(VIDASEDE_Door::OPT_ACTIVA, 0), false) . '> Mover mi login real a una dirección secreta y dejar el login falso en wp-login.php</label></td></tr>'
+            . '<tr><th>Mi slug secreto</th><td>' . esc_html(home_url('/')) . '<input type="text" name="vidasede_puerta_slug" value="' . esc_attr(VIDASEDE_Door::slug()) . '" placeholder="' . esc_attr('acceso-' . VIDASEDE_Store::codigo('puerta')) . '" size="28"> <span class="description">minúsculas, números y guiones; 3–48 caracteres. Ej.: la casa, un apodo, algo que solo tú sepas — no el nombre del sitio.</span></td></tr>'
+            . '<tr><th>Alertas por correo ' . ($pro ? '' : '(Pro)') . '</th><td><label><input type="checkbox" name="vidasede_alertas" value="1"' . checked(1, (int) get_option('vidasede_alertas', 1), false) . ($pro ? '' : ' disabled') . '> Avisarme al correo cuando un canario cante o una IP caiga en la trampa (máx. 1 por tipo y hora)</label></td></tr>'
+            . '<tr><th>Modo Escudo ' . ($pro ? '' : '(Pro)') . '</th><td><label><input type="checkbox" name="vidasede_escudo" value="1"' . checked(1, (int) get_option('vidasede_escudo', 0), false) . ($pro ? '' : ' disabled') . '> Bloquear DE VERDAD el acceso de las IPs marcadas (la contraseña correcta de una cuenta real siempre entra y bendice su IP)</label></td></tr></table>'
+            . '<p><button type="submit" class="button button-primary">Guardar ajustes</button> '
+            . '<button type="submit" name="vidasede_limpiar_marcas" value="1" class="button">Borrar todas las marcas</button> '
+            . '<button type="submit" name="vidasede_puerta_regenerar" value="1" class="button">Regenerar llave de rescate</button></p></form>';
+
+        if ($pro) {
+            echo '<h2>Evidencia forense</h2>'
+                . '<p style="max-width:860px;">Descarga el registro completo de eventos de la trampa (todas las rotaciones, en orden cronológico) para conservarlo o entregarlo como evidencia.</p>'
+                . '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '">'
+                . '<input type="hidden" name="action" value="vidasede_exportar">'
+                . wp_nonce_field('vidasede_exportar', '_wpnonce', true, false) // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- wp_nonce_field() output is generated by WordPress core and must be printed unescaped.
+                . '<p><button type="submit" class="button">Exportar el registro (.jsonl)</button></p></form>';
+        } else {
+            echo '<h2>Decoy Pro — el señuelo que avisa y contraataca</h2>'
+                . '<div style="max-width:860px;">'
+                . '<p>El free caza y registra en local. El <strong>Pro</strong> suma:</p>'
+                . '<ul style="list-style:disc;margin-left:20px;">'
+                . '<li><strong>Alertas en vivo</strong> por correo cuando un canario canta o una IP cae.</li>'
+                . '<li><strong>Cuarentena de la red cada hora</strong> y paquete extendido (500 IPs; el free va a diario y aplica 150).</li>'
+                . '<li><strong>Modo Escudo</strong>: bloqueo real del acceso para las IPs marcadas (activable; tu contraseña correcta siempre entra).</li>'
+                . '<li><strong>Trampa extra</strong>: el wp-config.bak falso dentro del espejismo.</li>'
+                . '<li><strong>Exportación</strong> del registro forense con un clic y retención de evidencia x4.</li>'
+                . '</ul>'
+                . '<p><strong>$4.99/mes por sitio</strong> — y viene <strong>incluido</strong> en cualquier plan de pago de Vidal Security AI. Más información en <a href="https://vidalforensics.com/decoy.html" target="_blank" rel="noopener">vidalforensics.com/decoy.html</a>.</p>'
+                . '</div>';
+        }
+
+        echo '<p style="color:#666;max-width:860px;">Vidal Security Decoy ' . esc_html(VIDASEDE_VERSION) . ' · Parte de la familia Vidal Security. '
+            . 'La trampa no bloquea a nadie: el castigo, si llega, lo decide la red fuera de tu sitio.</p></div>';
+    }
+}

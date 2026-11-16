@@ -1,0 +1,511 @@
+<?php
+/**
+ * Vidal Security Decoy — la puerta secreta (0.2).
+ *
+ * En WordPress la carpeta wp-admin no se puede renombrar (el nucleo la
+ * trae cosida por dentro), pero la puerta que usan los atacantes es el
+ * LOGIN, y esa si se mueve:
+ *
+ *  - El dueño elige un slug secreto (p. ej. /puerta-de-juan): ahi vive
+ *    el login autentico de WordPress, con su contraseña de siempre.
+ *  - /wp-login.php pasa a ser territorio del señuelo: quien llegue sin
+ *    sesion real ve un login falso que acepta cualquier cosa y lo mete
+ *    en el espejismo, igual que hace la trampa por IP desde la 0.1.
+ *  - /wp-admin sin sesion responde 404 (0.2.1): la redireccion por
+ *    defecto de WordPress al login enseñaria el slug secreto a
+ *    cualquiera; la puerta nunca se anuncia a un extraño.
+ *  - Una sesion real jamas ve el señuelo: si ya estas dentro, la
+ *    puerta clasica sigue siendo la de verdad para ti.
+ *  - Llave de rescate: /wp-login.php?vidasede_rescate=<clave> muestra el
+ *    login real. La clave vive solo en el panel del dueño. Y si todo
+ *    falla, desactivar el plugin (FTP o renombrar su carpeta) apaga
+ *    la puerta y todo vuelve a la normalidad: el candado es nuestro,
+ *    nunca del dueño.
+ *
+ * Limites honestos: la puerta cubre el login web. XML-RPC y la REST
+ * API siguen existiendo (la trampa por IP sigue vigilando los fallos
+ * de autenticacion ahi donde WordPress los reporta). En multisite la
+ * puerta no se activa: la red comparte login y rutas.
+ */
+
+if (!defined('ABSPATH')) {
+    exit;
+}
+
+class VIDASEDE_Door
+{
+    const OPT_ACTIVA  = 'vidasede_puerta_activa';
+    const OPT_SLUG    = 'vidasede_puerta_slug';
+    const OPT_RESCATE = 'vidasede_puerta_rescate';
+
+    // ---------------------------------------------------------------
+    // El slug: validacion pura (sin WordPress, testeable)
+    // ---------------------------------------------------------------
+
+    private static function reservados()
+    {
+        return array(
+            'wp-admin', 'wp-login', 'wp-login.php', 'admin', 'login', 'logout',
+            'register', 'signup', 'wp', 'wp-content', 'wp-includes', 'wp-json',
+            'wp-signup', 'wp-activate', 'wp-cron', 'xmlrpc', 'xmlrpc.php',
+            'feed', 'rss', 'rss2', 'atom', 'rdf', 'trackback', 'api', 'rest',
+            'search', 'author', 'category', 'tag', 'page', 'sitemap', 'robots',
+            'favicon.ico', 'index', 'index.php', 'wp-comments-post',
+            'wp-trackback', 'dashboard', 'wp-mail', 'wp-settings', 'wp-load',
+            'wp-blog-header',
+        );
+    }
+
+    public static function sanear_slug($s)
+    {
+        return strtolower(trim((string) $s, " /\t\n\r"));
+    }
+
+    public static function slug_valido($s)
+    {
+        if (!is_string($s)) {
+            return false;
+        }
+        $s = self::sanear_slug($s);
+        if (strlen($s) < 3 || strlen($s) > 48) {
+            return false;
+        }
+        if (!preg_match('/^[a-z0-9]+(?:-[a-z0-9]+)*$/', $s)) {
+            return false;
+        }
+        return !in_array($s, self::reservados(), true);
+    }
+
+    // ---------------------------------------------------------------
+    // Estado y URLs
+    // ---------------------------------------------------------------
+
+    public static function slug()
+    {
+        return self::sanear_slug((string) get_option(self::OPT_SLUG, ''));
+    }
+
+    public static function activa()
+    {
+        if (function_exists('is_multisite') && is_multisite()) {
+            return false;
+        }
+        if (!(int) get_option(self::OPT_ACTIVA, 0)) {
+            return false;
+        }
+        return self::slug_valido(self::slug());
+    }
+
+    public static function rescate()
+    {
+        $k = (string) get_option(self::OPT_RESCATE, '');
+        if (strlen($k) < 16) {
+            $k = self::nueva_clave_rescate();
+            update_option(self::OPT_RESCATE, $k, false);
+        }
+        return $k;
+    }
+
+    public static function nueva_clave_rescate()
+    {
+        return substr(hash_hmac('sha256', 'rescate|' . microtime(true) . '|' . wp_rand(), VIDASEDE_Store::semilla()), 0, 20);
+    }
+
+    private static function bonitas()
+    {
+        return (string) get_option('permalink_structure', '') !== '';
+    }
+
+    public static function url_puerta()
+    {
+        $slug = self::slug();
+        if ($slug === '') {
+            return site_url('wp-login.php');
+        }
+        return self::bonitas()
+            ? home_url('/' . $slug)
+            : home_url('/?vidasede_puerta=' . $slug);
+    }
+
+    public static function url_rescate()
+    {
+        return site_url('wp-login.php?vidasede_rescate=' . self::rescate());
+    }
+
+    // ---------------------------------------------------------------
+    // La decision: funcion pura sobre el contexto de la peticion
+    // ---------------------------------------------------------------
+
+    /** Ruta de la peticion sin el prefijo del home (sitios en subcarpeta). */
+    public static function ruta_limpia($request_uri, $home_path)
+    {
+        $p = wp_parse_url((string) $request_uri, PHP_URL_PATH);
+        if (!is_string($p) || $p === '') {
+            $p = '/';
+        }
+        $home_path = '/' . trim((string) $home_path, '/');
+        if ($home_path !== '/' && strpos($p, $home_path . '/') === 0) {
+            $p = substr($p, strlen($home_path));
+        }
+        return trim($p, '/');
+    }
+
+    /**
+     * Devuelve 'real' (servir el login autentico en la puerta secreta),
+     * 'senuelo' (servir el login falso en la puerta clasica), '404'
+     * (fingir que /wp-admin no existe para quien no tiene sesion) o
+     * 'pasar' (no tocar nada).
+     */
+    public static function decidir(array $c)
+    {
+        if (empty($c['activa'])) {
+            return 'pasar';
+        }
+        $slug = isset($c['slug']) ? (string) $c['slug'] : '';
+        if ($slug === '') {
+            return 'pasar';
+        }
+        if (!empty($c['bonitas'])) {
+            if (($c['ruta'] ?? '') === $slug) {
+                return 'real';
+            }
+        } elseif (($c['param_puerta'] ?? '') === $slug) {
+            return 'real';
+        }
+        if (!empty($c['es_login'])) {
+            if (!empty($c['sesion_real'])) {
+                return 'pasar';
+            }
+            if (!empty($c['rescate_ok'])) {
+                return 'pasar';
+            }
+            return 'senuelo';
+        }
+        // La puerta secreta NO se anuncia: un extraño que toque
+        // /wp-admin sin sesion recibe un 404, nunca una redireccion
+        // que delate el slug (la redireccion por defecto de WordPress
+        // a login_url enseñaria la puerta a cualquiera).
+        if (!empty($c['es_admin']) && empty($c['sesion_real'])) {
+            $p = isset($c['pagenow']) ? (string) $c['pagenow'] : '';
+            if ($p === 'admin-ajax.php' || $p === 'admin-post.php') {
+                return 'pasar'; // endpoints publicos legitimos de temas/plugins
+            }
+            if (!empty($c['cookie_senuelo'])) {
+                return 'pasar'; // la trampa sirve el espejismo en admin_init
+            }
+            return '404';
+        }
+        return 'pasar';
+    }
+
+    private static function contexto()
+    {
+        $uri = isset($_SERVER['REQUEST_URI']) ? sanitize_text_field(wp_unslash($_SERVER['REQUEST_URI'])) : '/';
+        $home_path = wp_parse_url(home_url(), PHP_URL_PATH);
+        $rescate = isset($_GET['vidasede_rescate']) ? sanitize_text_field(wp_unslash($_GET['vidasede_rescate'])) : '';
+        $ruta = self::ruta_limpia($uri, is_string($home_path) ? $home_path : '');
+        return array(
+            'activa'       => self::activa(),
+            'slug'         => self::slug(),
+            'bonitas'      => self::bonitas(),
+            'ruta'         => $ruta,
+            'param_puerta' => isset($_GET['vidasede_puerta']) ? self::sanear_slug(sanitize_text_field(wp_unslash($_GET['vidasede_puerta']))) : '',
+            'es_login'     => (isset($GLOBALS['pagenow']) && $GLOBALS['pagenow'] === 'wp-login.php'),
+            'es_admin'     => ($ruta === 'wp-admin' || strpos($ruta, 'wp-admin/') === 0),
+            'pagenow'      => isset($GLOBALS['pagenow']) ? (string) $GLOBALS['pagenow'] : '',
+            'sesion_real'  => is_user_logged_in(),
+            'cookie_senuelo' => VIDASEDE_Trap::cookie_senuelo_valida(),
+            'rescate_ok'   => $rescate !== '' && hash_equals(self::rescate(), $rescate),
+        );
+    }
+
+    // ---------------------------------------------------------------
+    // Gancho principal
+    // ---------------------------------------------------------------
+
+    public static function gancho_init()
+    {
+        if (!self::activa()) {
+            return;
+        }
+        $d = self::decidir(self::contexto());
+        if ($d === 'real') {
+            self::servir_login_real();
+        } elseif ($d === 'senuelo') {
+            self::servir_senuelo();
+        } elseif ($d === '404') {
+            self::servir_404();
+        }
+    }
+
+    /**
+     * 404 con la plantilla del propio tema: para un extraño, /wp-admin
+     * simplemente «no existe». La puerta secreta no aparece en ninguna
+     * redireccion, cabecera ni enlace de esta respuesta.
+     */
+    private static function servir_404()
+    {
+        global $wp_query;
+        status_header(404);
+        nocache_headers();
+        header('X-Robots-Tag: noindex, nofollow, noarchive');
+        if (isset($wp_query) && is_object($wp_query) && method_exists($wp_query, 'set_404')) {
+            $wp_query->set_404();
+        }
+        $tpl = function_exists('get_404_template') ? get_404_template() : '';
+        if (is_string($tpl) && $tpl !== '' && file_exists($tpl)) {
+            include $tpl;
+        } else {
+            echo '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Page not found</title></head><body><h1>Not Found</h1><p>The requested URL was not found on this server.</p></body></html>';
+        }
+        exit;
+    }
+
+    /**
+     * El login autentico servido en la ruta secreta. WordPress ya esta
+     * cargado cuando corre init: wp-login.php detecta su bootstrap como
+     * ejecutado (wp-load usa require_once sobre wp-settings) y procesa
+     * la peticion con normalidad: mismo formulario, mismas cookies,
+     * mismo destino tras entrar.
+     */
+    private static function servir_login_real()
+    {
+        $GLOBALS['pagenow'] = 'wp-login.php';
+        if (self::bonitas()) {
+            $_SERVER['PHP_SELF'] = '/' . self::slug();
+        }
+        require ABSPATH . 'wp-login.php';
+        exit;
+    }
+
+    // ---------------------------------------------------------------
+    // Filtros: todos los enlaces de login apuntan a la puerta secreta
+    // ---------------------------------------------------------------
+
+    /** Solo se publica la URL real dentro del propio acceso secreto o a usuarios autenticos. */
+    private static function contexto_autorizado_para_url()
+    {
+        if (is_user_logged_in()) { return true; }
+        $uri = isset($_SERVER['REQUEST_URI']) ? sanitize_text_field(wp_unslash($_SERVER['REQUEST_URI'])) : '';
+        $path = wp_parse_url(home_url(), PHP_URL_PATH);
+        $ruta = self::ruta_limpia($uri, is_string($path) ? $path : '');
+        if (self::bonitas()) { return $ruta === self::slug(); }
+        $param = isset($_GET['vidasede_puerta']) ? self::sanear_slug(sanitize_text_field(wp_unslash($_GET['vidasede_puerta']))) : '';
+        return $param !== '' && hash_equals(self::slug(), $param);
+    }
+
+    public static function filtrar_login_url($login_url, $redirect = '', $force_reauth = false)
+    {
+        // Siempre a la puerta: un enlace de login generado por el
+        // sistema (correos incluidos) debe llegar al login de verdad.
+        // La puerta no se delata por esta via: el agujero era la
+        // redireccion de /wp-admin, ya cerrada con el 404.
+        if (!self::activa()) {
+            return $login_url;
+        }
+        $args = array();
+        if ($redirect) {
+            $args['redirect_to'] = $redirect;
+        }
+        if ($force_reauth) {
+            $args['reauth'] = '1';
+        }
+        $url = self::url_puerta();
+        return $args ? add_query_arg($args, $url) : $url;
+    }
+
+    /** Un enlace de recuperacion (con clave o accion rp/resetpass) es siempre del dueño: nunca va al cebo. */
+    private static function es_enlace_recuperacion($query_string)
+    {
+        if (!is_string($query_string) || $query_string === '') {
+            return false;
+        }
+        parse_str($query_string, $q);
+        if (isset($q['key']) && (string) $q['key'] !== '') {
+            return true;
+        }
+        $accion = isset($q['action']) ? (string) $q['action'] : '';
+        return $accion === 'rp' || $accion === 'resetpass';
+    }
+
+    public static function filtrar_site_url($url, $path = '', $orig_scheme = null, $blog_id = null)
+    {
+        if (!self::activa() || !is_string($path)) {
+            return $url;
+        }
+        if (strpos($path, 'wp-login.php') !== 0) {
+            return $url;
+        }
+        // El enlace de rescate lleva su llave y jamas se reescribe:
+        // su trabajo es abrir el login clasico a proposito.
+        if (strpos($path, 'vidasede_rescate=') !== false) {
+            return $url;
+        }
+        // Los enlaces generados conservan su accion y sus claves, pero
+        // cuelgan de la puerta secreta. Excepcion deliberada: fuera de
+        // un contexto autorizado, un enlace PELADO a wp-login.php se
+        // deja como esta (la puerta clasica es la cara publica) —
+        // salvo los de recuperacion, que son siempre del dueño y
+        // jamas deben morir en el login falso. La llave de rescate
+        // nunca viaja en un enlace generado.
+        $partes = explode('?', $path, 2);
+        $qs = isset($partes[1]) ? $partes[1] : '';
+        if (!self::es_enlace_recuperacion($qs) && !self::contexto_autorizado_para_url()) {
+            return $url;
+        }
+        $base = self::url_puerta();
+        if ($qs !== '') {
+            parse_str($qs, $q);
+            unset($q['vidasede_rescate'], $q['vidasede_puerta']);
+            if ($q) {
+                $base = add_query_arg($q, $base);
+            }
+        }
+        return $base;
+    }
+
+    // ---------------------------------------------------------------
+    // El login falso de la puerta clasica
+    // ---------------------------------------------------------------
+
+    private static function servir_senuelo()
+    {
+        $metodo = isset($_SERVER['REQUEST_METHOD']) ? sanitize_text_field(wp_unslash($_SERVER['REQUEST_METHOD'])) : 'GET';
+        $accion = isset($_GET['action']) ? sanitize_key((string) wp_unslash($_GET['action'])) : '';
+
+        // Quien ya "entro" al espejismo vuelve a el directamente.
+        if ($metodo === 'GET' && $accion === '' && VIDASEDE_Trap::cookie_senuelo_valida()) {
+            wp_safe_redirect(admin_url());
+            exit;
+        }
+
+        if ($accion === 'lostpassword' || $accion === 'retrievepassword') {
+            if ($metodo === 'POST') {
+                VIDASEDE_Store::registrar('senuelo_olvido', array());
+                self::pagina_olvido_enviado();
+            }
+            self::pagina_olvido();
+            exit;
+        }
+        if ($accion === 'logout') {
+            wp_safe_redirect(home_url('/wp-login.php'));
+            exit;
+        }
+
+        if ($metodo === 'POST' && isset($_POST['log'])) {
+            $u = isset($_POST['log']) ? sanitize_user((string) wp_unslash($_POST['log'])) : '';
+            $pw = isset($_POST['pwd']) ? (string) wp_unslash($_POST['pwd']) : '';
+            VIDASEDE_Store::registrar('espejismo_login', array_merge(
+                array('usuario' => $u, 'via' => 'puerta'),
+                VIDASEDE_Store::pw_meta($pw, $u)
+            ));
+            VIDASEDE_Trap::emitir_cookie();
+            wp_safe_redirect(admin_url());
+            exit;
+        }
+
+        self::registrar_vista();
+        self::pagina_login();
+        exit;
+    }
+
+    /** La vista del login falso se anota como mucho una vez por IP y 10 min. */
+    private static function registrar_vista()
+    {
+        $k = 'vidasede_lv_' . md5(VIDASEDE_Store::ip());
+        if (get_transient($k)) {
+            return;
+        }
+        set_transient($k, 1, 10 * MINUTE_IN_SECONDS);
+        VIDASEDE_Store::registrar('senuelo_vista', array());
+    }
+
+    private static function cabeceras()
+    {
+        status_header(200);
+        nocache_headers();
+        header('X-Robots-Tag: noindex, nofollow, noarchive');
+    }
+
+    private static function pagina_login()
+    {
+        self::cabeceras();
+        $nombre = get_bloginfo('name');
+        $login_url = home_url('/wp-login.php');
+        echo '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">'
+            . '<meta name="robots" content="noindex,nofollow">'
+            . '<meta name="viewport" content="width=device-width, initial-scale=1.0">'
+            . '<title>Log In &lsaquo; ' . esc_html($nombre) . ' &mdash; WordPress</title>'
+            . '<style>' . self::css_login() . '</style></head>' // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Standalone decoy document served directly, outside any theme: there is no wp_head to enqueue into, so the fixed internal login stylesheet (a constant string with no user input) is printed inline by design.
+            . '<body class="login"><div id="login">'
+            . '<h1><a href="' . esc_url($login_url) . '" tabindex="-1">' . esc_html($nombre) . '</a></h1>'
+            . '<!-- wp-backup-key: vp_live_' . esc_html(VIDASEDE_Store::codigo('backupkey')) . ' -->'
+            . '<form name="loginform" id="loginform" action="' . esc_url($login_url) . '" method="post">'
+            . '<p><label for="user_login">Username or Email Address</label>'
+            . '<input type="text" name="log" id="user_login" class="input" value="" size="20" autocapitalize="off" autocomplete="username"></p>'
+            . '<p><label for="user_pass">Password</label>'
+            . '<input type="password" name="pwd" id="user_pass" class="input" value="" size="20" autocomplete="current-password"></p>'
+            . '<p class="forgetmenot"><label for="rememberme"><input name="rememberme" type="checkbox" id="rememberme" value="forever"> Remember Me</label></p>'
+            . '<p class="submit"><input type="submit" name="wp-submit" id="wp-submit" class="button button-primary button-large" value="Log In"></p>'
+            . '</form>'
+            . '<p id="nav"><a href="' . esc_url($login_url . '?action=lostpassword') . '">Lost your password?</a></p>'
+            . '<p id="backtoblog"><a href="' . esc_url(home_url('/')) . '">&larr; Go to ' . esc_html($nombre) . '</a></p>'
+            . '</div></body></html>';
+    }
+
+    private static function pagina_olvido()
+    {
+        self::cabeceras();
+        $nombre = get_bloginfo('name');
+        $login_url = home_url('/wp-login.php');
+        echo '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">'
+            . '<meta name="robots" content="noindex,nofollow">'
+            . '<meta name="viewport" content="width=device-width, initial-scale=1.0">'
+            . '<title>Reset password &lsaquo; ' . esc_html($nombre) . ' &mdash; WordPress</title>'
+            . '<style>' . self::css_login() . '</style></head>' // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Standalone decoy document served directly, outside any theme: there is no wp_head to enqueue into, so the fixed internal login stylesheet (a constant string with no user input) is printed inline by design.
+            . '<body class="login"><div id="login">'
+            . '<h1><a href="' . esc_url($login_url) . '" tabindex="-1">' . esc_html($nombre) . '</a></h1>'
+            . '<p class="message">Please enter your username or email address. You will receive an email message with instructions on how to reset your password.</p>'
+            . '<form name="lostpasswordform" method="post" action="' . esc_url($login_url . '?action=lostpassword') . '">'
+            . '<p><label for="user_login">Username or Email Address</label>'
+            . '<input type="text" name="user_login" id="user_login" class="input" value="" size="20" autocapitalize="off" autocomplete="username"></p>'
+            . '<p class="submit"><input type="submit" class="button button-primary button-large" value="Get New Password"></p>'
+            . '</form>'
+            . '<p id="nav"><a href="' . esc_url($login_url) . '">Log in</a></p>'
+            . '<p id="backtoblog"><a href="' . esc_url(home_url('/')) . '">&larr; Go to ' . esc_html($nombre) . '</a></p>'
+            . '</div></body></html>';
+    }
+
+    private static function pagina_olvido_enviado()
+    {
+        self::cabeceras();
+        $nombre = get_bloginfo('name');
+        echo '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">'
+            . '<meta name="robots" content="noindex,nofollow">'
+            . '<meta name="viewport" content="width=device-width, initial-scale=1.0">'
+            . '<title>Reset password &lsaquo; ' . esc_html($nombre) . ' &mdash; WordPress</title>'
+            . '<style>' . self::css_login() . '</style></head>' // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Standalone decoy document served directly, outside any theme: there is no wp_head to enqueue into, so the fixed internal login stylesheet (a constant string with no user input) is printed inline by design.
+            . '<body class="login"><div id="login">'
+            . '<h1><a href="' . esc_url($login_url) . '" tabindex="-1">' . esc_html($nombre) . '</a></h1>'
+            . '<p class="message">Check your email for the confirmation link, then visit the <a href="' . esc_url(home_url('/wp-login.php')) . '">login page</a>.</p>'
+            . '</div></body></html>';
+    }
+
+    private static function css_login()
+    {
+        return 'body{background:#f0f0f1;color:#3c434a;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;font-size:13px;margin:0}'
+            . '#login{width:320px;padding:8% 0 0;margin:auto}'
+            . '#login h1{text-align:center;margin-bottom:24px}'
+            . '#login h1 a{color:#2271b1;text-decoration:none;font-size:20px;font-weight:600}'
+            . '#loginform,#lostpasswordform{background:#fff;border:1px solid #c3c4c7;padding:26px 24px 34px;box-shadow:0 1px 3px rgba(0,0,0,.04);overflow:hidden}'
+            . 'label{display:block;margin-bottom:6px;font-size:14px}'
+            . '.input{width:100%;padding:6px 8px;font-size:16px;border:1px solid #8c8f94;border-radius:4px;box-sizing:border-box;margin-bottom:14px;background:#fff}'
+            . '.forgetmenot{float:left;margin:4px 0}.forgetmenot label{display:inline;font-size:12px}'
+            . '.submit{float:right;margin:0}'
+            . '.button-primary{background:#2271b1;border:1px solid #2271b1;color:#fff;padding:6px 14px;font-size:13px;border-radius:3px;cursor:pointer}'
+            . '#nav{clear:both;padding:18px 0 0;font-size:13px;text-align:center}'
+            . '#backtoblog{text-align:center;font-size:13px;padding:6px 0}'
+            . 'a{color:#2271b1;text-decoration:none}'
+            . '.message{background:#fff;border-left:4px solid #72aee6;padding:10px 12px;margin-bottom:16px;box-shadow:0 1px 1px rgba(0,0,0,.04)}';
+    }
+}

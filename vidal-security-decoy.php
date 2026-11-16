@@ -1,0 +1,246 @@
+<?php
+/**
+ * Plugin Name:       Vidal Security Decoy
+ * Plugin URI:        https://vidalforensics.com
+ * Description:       La tecnología de engaño de las grandes empresas, por primera vez en tu web pequeña, gratis. Quien insiste adivinando tu contraseña «entra» a un panel falso con datos inventados y canarios rastreables, mientras tu panel real ni se entera. Gratis con licencia FREE opcional: solo cuenta la instalación y da identidad a tu sensor en la red de Vidal.
+ * Version:           0.5.0
+ * Author:            Vidal Digital Miami
+ * Author URI:        https://vidaldigitalmiami.com
+ * License:           GPL-2.0-or-later
+ * License URI:       https://www.gnu.org/licenses/gpl-2.0.html
+ * Text Domain:       vidal-security-decoy
+ * Requires at least: 5.8
+ * Requires PHP:      7.4
+ */
+
+if (!defined('ABSPATH')) {
+    exit;
+}
+
+define('VIDASEDE_VERSION', '0.5.0');
+
+require_once __DIR__ . '/includes/vidal-contador.php';
+// El actualizador del canal propio es la UNICA pieza que el paquete de
+// WordPress.org no trae: alli el archivo no existe y este bloque no
+// carga nada (patron VSAI). La fuente es la misma para los dos.
+if (file_exists(__DIR__ . '/includes/class-vidasede-updater.php')) {
+    require_once __DIR__ . '/includes/class-vidasede-updater.php';
+}
+require_once __DIR__ . '/includes/class-vidasede-store.php';
+require_once __DIR__ . '/includes/class-vidasede-reporter.php';
+require_once __DIR__ . '/includes/class-vidasede-red.php';
+require_once __DIR__ . '/includes/class-vidasede-pro.php';
+require_once __DIR__ . '/includes/class-vidasede-mirage.php';
+require_once __DIR__ . '/includes/class-vidasede-trafico.php';
+require_once __DIR__ . '/includes/class-vidasede-trap.php';
+require_once __DIR__ . '/includes/class-vidasede-door.php';
+require_once __DIR__ . '/includes/class-vidasede-admin.php';
+
+/**
+ * Migracion de opciones de las builds anteriores (0.4.x del canal y
+ * 0.3.x de wp.org guardaban con el prefijo vsd_). Se copian una sola
+ * vez a los nombres vidasede_ sin perder ajustes, semilla ni llave
+ * Pro; el original se borra para que no queden dos verdades.
+ */
+function vidasede_migrar_opciones()
+{
+    if (get_option('vidasede_migracion_050')) {
+        return;
+    }
+    $mapa = array(
+        'vsd_semilla'         => 'vidasede_semilla',
+        'vsd_umbral'          => 'vidasede_umbral',
+        'vsd_horas'           => 'vidasede_horas',
+        'vsd_tarpit'          => 'vidasede_tarpit',
+        'vsd_escudo'          => 'vidasede_escudo',
+        'vsd_alertas'         => 'vidasede_alertas',
+        'vsd_reportar'        => 'vidasede_reportar',
+        'vsd_red_opt_in'      => 'vidasede_red_opt_in',
+        'vsd_red_total'       => 'vidasede_red_total',
+        'vsd_red_ultima'      => 'vidasede_red_ultima',
+        'vsd_lote_en_vuelo'   => 'vidasede_lote_en_vuelo',
+        'vsd_clave_pro'       => 'vidasede_clave_pro',
+        'vsd_puerta'          => 'vidasede_puerta',
+        'vsd_puerta_activa'   => 'vidasede_puerta_activa',
+        'vsd_puerta_slug'     => 'vidasede_puerta_slug',
+        'vsd_puerta_rescate'  => 'vidasede_puerta_rescate',
+        'vsd_delete_all_data' => 'vidasede_delete_all_data',
+    );
+    foreach ($mapa as $vieja => $nueva) {
+        if (get_option($nueva) === false) {
+            $valor = get_option($vieja);
+            if ($valor !== false) {
+                update_option($nueva, $valor, false);
+                delete_option($vieja);
+            }
+        }
+    }
+    // Los cron con el nombre viejo se apagan; los nuevos los programa
+    // el bloque de admin_init de abajo y el hook de activacion.
+    foreach (array('vsd_reportar_eventos', 'vsd_red_paquete') as $cron_viejo) {
+        $ts = wp_next_scheduled($cron_viejo);
+        if ($ts) {
+            wp_unschedule_event($ts, $cron_viejo);
+        }
+    }
+    update_option('vidasede_migracion_050', 1, false);
+}
+add_action('plugins_loaded', 'vidasede_migrar_opciones', 1);
+
+// Migracion idempotente tras actualizar sin reactivacion.
+add_action('admin_init', function () {
+    if (!current_user_can('manage_options')) { return; }
+    if (get_option('vidasede_schema_version') !== VIDASEDE_VERSION) {
+        VIDASEDE_Store::migrar_legacy();
+        if (VIDASEDE_Store::dir()) {
+            update_option('vidasede_schema_version', VIDASEDE_VERSION, false);
+        }
+    }
+    if (!wp_next_scheduled('vidasede_red_paquete')) {
+        wp_schedule_event(time() + HOUR_IN_SECONDS, 'daily', 'vidasede_red_paquete');
+    }
+    // Cuarentena prioritaria (Pro): el paquete llega cada hora; el
+    // free sigue a diario. Si el plan cambia, el horario se ajusta.
+    $quiere = VIDASEDE_Pro::es_pro() ? 'hourly' : 'daily';
+    if (wp_next_scheduled('vidasede_red_paquete') && wp_get_schedule('vidasede_red_paquete') !== $quiere) {
+        $ts = wp_next_scheduled('vidasede_red_paquete');
+        wp_unschedule_event($ts, 'vidasede_red_paquete');
+        wp_schedule_event(time() + HOUR_IN_SECONDS, $quiere, 'vidasede_red_paquete');
+    }
+}, 20);
+
+// Contador de instalaciones + licencia FREE (opcional, nunca bloquea).
+Vidal_Contador::registrar('vidal-security-decoy', VIDASEDE_VERSION, __FILE__, 'Vidal Security Decoy');
+
+// Rescate de la activacion FREE (patron Geo 0.12.2): el hook
+// admin_post_vidal_contador_activar es COMPARTIDO por todos los
+// plugins Vidal del sitio, y el gestor del modulo compartido que se
+// registro primero puede matar el envio con su check_admin_referer
+// antes de que corra el gestor bueno. Este gestor va con prioridad 1
+// en el archivo principal (que carga siempre): si el nonce es el del
+// Decoy, activa el mismo y sale; si no lo es, se retira en silencio
+// sin tocar nada y el envio sigue su curso. Es el destino del boton
+// PROPIO «Activar licencia FREE» del panel del Decoy.
+add_action('admin_post_vidal_contador_activar', 'vidasede_contador_activar_rescate', 1);
+
+function vidasede_contador_activar_rescate()
+{
+    $nonce = isset($_POST['_wpnonce']) ? sanitize_text_field(wp_unslash($_POST['_wpnonce'])) : '';
+    if (!wp_verify_nonce($nonce, 'vidal_contador_activar_vidal-security-decoy')) {
+        return;
+    }
+    if (!current_user_can('activate_plugins')) {
+        wp_die('Sin permisos.');
+    }
+    $central = (class_exists('Vidal_Contador') && defined('Vidal_Contador::CENTRAL'))
+        ? Vidal_Contador::CENTRAL
+        : 'https://v8.vidalbooking.com/flow/contador';
+    $resp = wp_remote_post($central . '/activar', array(
+        'timeout'  => 4,
+        'blocking' => true,
+        'headers'  => array('Content-Type' => 'application/json'),
+        'body'     => wp_json_encode(array(
+            'plugin'  => 'vidal-security-decoy',
+            'sitio'   => home_url(),
+            'version' => VIDASEDE_VERSION,
+        )),
+    ));
+    $res = null;
+    if (!is_wp_error($resp)) {
+        $data = json_decode(wp_remote_retrieve_body($resp), true);
+        $res = is_array($data) ? $data : null;
+    }
+    if ($res && !empty($res['ok'])) {
+        $guardar = array(
+            'id'       => isset($res['id']) ? $res['id'] : '',
+            'activada' => time(),
+            'plan'     => (isset($res['plan']) && $res['plan'] === 'pro') ? 'pro' : 'free',
+        );
+        if (!empty($res['licencia'])) {
+            $guardar['licencia'] = $res['licencia'];
+        } else {
+            // Re-activacion: la central reutiliza el registro y no
+            // reenvia la licencia; se conserva la ya guardada.
+            $prev = get_option('vidal_contador_vidal-security-decoy', array());
+            if (is_array($prev) && !empty($prev['licencia'])) {
+                $guardar['licencia'] = $prev['licencia'];
+                $guardar['id'] = $prev['id'];
+            }
+        }
+        update_option('vidal_contador_vidal-security-decoy', $guardar, false);
+        delete_transient('vidal_contador_aviso_vidal-security-decoy');
+        delete_option('vidal_contador_aviso_ts_vidal-security-decoy');
+        $ok = 1;
+    } else {
+        $ok = 0;
+    }
+    $volver = wp_get_referer() ? wp_get_referer() : admin_url();
+    wp_safe_redirect(add_query_arg('vidal_contador_vidal-security-decoy', $ok ? 'ok' : 'error', $volver));
+    exit;
+}
+
+// Canal de actualizaciones propio (V8): la actualizacion aparece en el
+// panel normal de WordPress y se aplica con un clic. Sin el archivo
+// (paquete de WordPress.org) no hay canal: el plugin es el mismo.
+if (class_exists('VIDASEDE_Updater')) {
+    VIDASEDE_Updater::registrar();
+}
+
+// La trampa.
+add_action('wp_login_failed', array('VIDASEDE_Trap', 'login_fallido'));
+add_filter('authenticate', array('VIDASEDE_Trap', 'interceptar_login'), 1, 3);
+add_action('wp_login', array('VIDASEDE_Trap', 'login_real_ok'), 10, 2);
+add_action('admin_init', array('VIDASEDE_Trap', 'interceptar_admin'), 0);
+add_action('init', array('VIDASEDE_Trap', 'interceptar_admin_temprano'), 2);
+add_action('init', array('VIDASEDE_Trap', 'honeytoken'));
+
+// Tráfico real (0.4.5): conteo local y agregado de visitas del frontal.
+add_action('template_redirect', array('VIDASEDE_Trafico', 'contar_visita'), 20);
+
+// La puerta secreta (0.2): el login real en un slug del dueño y el
+// login falso en la puerta clasica. Apagada por defecto.
+add_action('init', array('VIDASEDE_Door', 'gancho_init'), 1);
+add_filter('login_url', array('VIDASEDE_Door', 'filtrar_login_url'), 10, 3);
+add_filter('site_url', array('VIDASEDE_Door', 'filtrar_site_url'), 10, 4);
+add_filter('network_site_url', array('VIDASEDE_Door', 'filtrar_site_url'), 10, 3);
+
+// Reportero de red.
+add_action('vidasede_reportar_eventos', array('VIDASEDE_Reporter', 'enviar'));
+
+// Cliente de la red: la cuarentena que la central devuelve (0.3.0).
+add_action('vidasede_red_paquete', array('VIDASEDE_Red', 'traer'));
+
+// El nivel Pro (0.4.0): escudo, trampa extra, alertas y exportacion.
+add_filter('authenticate', array('VIDASEDE_Pro', 'escudo'), 0, 3);
+add_action('init', array('VIDASEDE_Pro', 'honeytoken_wpconfig'));
+add_filter('vidasede_log_max', array('VIDASEDE_Pro', 'log_max'));
+add_action('admin_post_vidasede_exportar', array('VIDASEDE_Pro', 'exportar'));
+
+// Panel del dueño.
+add_action('admin_menu', array('VIDASEDE_Admin', 'registrar_menu'));
+add_action('admin_post_vidasede_guardar_ajustes', array('VIDASEDE_Admin', 'guardar_ajustes'));
+add_action('admin_post_vidasede_marcar_ip', array('VIDASEDE_Admin', 'marcar_ip'));
+add_action('admin_post_vidasede_activar_pro', array('VIDASEDE_Admin', 'activar_pro'));
+
+register_activation_hook(__FILE__, function () {
+    VIDASEDE_Store::dir();     // crea el almacen privado protegido
+    VIDASEDE_Store::migrar_legacy(); // conserva registros antiguos de 0.2.1
+    VIDASEDE_Store::semilla(); // nace la semilla canario de la instalacion
+    if (!wp_next_scheduled('vidasede_reportar_eventos')) {
+        wp_schedule_event(time() + HOUR_IN_SECONDS * 6, 'twicedaily', 'vidasede_reportar_eventos');
+    }
+    if (!wp_next_scheduled('vidasede_red_paquete')) {
+        wp_schedule_event(time() + HOUR_IN_SECONDS, 'daily', 'vidasede_red_paquete');
+    }
+});
+
+register_deactivation_hook(__FILE__, function () {
+    $ts = wp_next_scheduled('vidasede_reportar_eventos');
+    if ($ts) {
+        wp_unschedule_event($ts, 'vidasede_reportar_eventos');
+    }
+    $ts = wp_next_scheduled('vidasede_red_paquete');
+    if ($ts) {
+        wp_unschedule_event($ts, 'vidasede_red_paquete');
+    }
+});

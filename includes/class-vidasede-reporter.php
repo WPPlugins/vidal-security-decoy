@@ -1,0 +1,154 @@
+<?php
+/**
+ * Vidal Security Decoy — reportero de red.
+ *
+ * Los eventos de la trampa se encolan en local (cola.json, tope 500) y un
+ * cron los ofrece a la central de la red de Vidal identificados con la
+ * licencia FREE del contador: sin licencia valida, la central no escucha
+ * a nadie (esa es la defensa contra sensores falsos).
+ *
+ * Reglas de la casa:
+ *  - Si la central no responde (o aun no recoge reportes del señuelo),
+ *    no pasa nada: la cola espera y el plugin sigue cazando en local.
+ *  - Solo viajan eventos de la trampa: IPs atacantes, rutas del
+ *    espejismo y toques de canario. Nunca datos del sitio ni de
+ *    sus usuarios reales.
+ *  - El envio NUNCA ocurre con el bloqueo de la cola puesto (0.4.7):
+ *    se prepara el lote bajo bloqueo, se libera, se transmite (hasta
+ *    6 s) y se confirma en una transaccion breve. Cada lote lleva un
+ *    identificador determinista derivado de su contenido y de la
+ *    semilla de la instalacion: si un proceso muere entre el envio y
+ *    la confirmacion, el siguiente intento reenvia el MISMO lote con
+ *    el MISMO identificador, y la central puede descartar el duplicado
+ *    por (sitio, lote) en vez de contarlo dos veces. Sin perdida: un
+ *    evento solo sale de la cola cuando su lote consta aceptado.
+ */
+
+if (!defined('ABSPATH')) {
+    exit;
+}
+
+class VIDASEDE_Reporter
+{
+    const ENDPOINT = 'https://v8.vidalbooking.com/flow/senuelo/reportar';
+    const TOPE_COLA = 500;
+    const LOTE = 50;
+    const VUELO_MAX = 600; // s: un lote «en vuelo» mas viejo se considera huerfano (proceso muerto)
+
+    private static function fichero($dir)
+    {
+        return $dir . '/cola.json';
+    }
+
+    public static function encolar(array $ev)
+    {
+        static $utiles = array(
+            'login_fallido' => 1, 'ip_marcada' => 1, 'espejismo_login' => 1,
+            'espejismo_pagina' => 1, 'espejismo_accion' => 1,
+            'honeytoken_backup' => 1, 'canario_usado' => 1,
+            'honeytoken_wpconfig' => 1, 'escudo_bloqueo' => 1,
+            'regalo_visto' => 1,
+        );
+        if (empty($utiles[$ev['tipo'] ?? ''])) { return; }
+        VIDASEDE_Store::transaccion('cola', function ($dir) use ($ev) {
+            $f = self::fichero($dir);
+            $cola = VIDASEDE_Store::leer_json($f);
+            $cola = is_array($cola) ? $cola : array();
+            $cola[] = $ev;
+            VIDASEDE_Store::escribir_json($f, array_slice($cola, -self::TOPE_COLA));
+        });
+    }
+
+    public static function pendientes()
+    {
+        $dir = VIDASEDE_Store::dir();
+        if (!$dir) { return 0; }
+        $cola = VIDASEDE_Store::leer_json(self::fichero($dir));
+        return is_array($cola) ? count($cola) : 0;
+    }
+
+    /** Identificador determinista del lote: mismo contenido, mismo id (reenvios incluidos). */
+    private static function lote_id(array $lote)
+    {
+        return substr(hash_hmac('sha256', (string) wp_json_encode($lote), VIDASEDE_Store::semilla() . '|lote'), 0, 16);
+    }
+
+    /**
+     * Cron: drena la cola SIN retener el bloqueo durante la red.
+     * Fase 1 (bajo bloqueo): toma el lote mas antiguo y lo marca
+     * «en vuelo». Fase 2 (sin bloqueo): transmite. Fase 3 (bajo
+     * bloqueo, breve): si la central acepto, retira exactamente los
+     * eventos enviados y limpia la marca. Si algo falla, la marca
+     * se limpia y la cola queda intacta para el siguiente intento.
+     */
+    public static function enviar()
+    {
+        if (!(int) get_option('vidasede_reportar', 1)) { return; }
+        $cont = get_option('vidal_contador_vidal-security-decoy', array());
+        if (!is_array($cont) || empty($cont['id']) || empty($cont['licencia'])) { return; }
+
+        // Fase 1 — preparar bajo bloqueo.
+        $lote = null;
+        $lote_id = '';
+        VIDASEDE_Store::transaccion('cola', function ($dir) use (&$lote, &$lote_id) {
+            $vuelo = get_option('vidasede_lote_en_vuelo', null);
+            if (is_array($vuelo) && !empty($vuelo['id']) && (time() - (int) ($vuelo['ts'] ?? 0)) < self::VUELO_MAX) {
+                return; // Otro proceso esta enviando (o acaba de morir: se espera a que caduque).
+            }
+            $cola = VIDASEDE_Store::leer_json(self::fichero($dir));
+            if (!is_array($cola) || !$cola) { return; }
+            $lote = array_slice($cola, 0, self::LOTE);
+            $lote_id = self::lote_id($lote);
+            update_option('vidasede_lote_en_vuelo', array('id' => $lote_id, 'n' => count($lote), 'ts' => time()), false);
+        });
+        if (!$lote) { return; }
+
+        // Fase 2 — transmitir SIN bloqueo: la cola sigue aceptando eventos.
+        $resp = wp_remote_post(self::ENDPOINT, array(
+            'timeout' => 6,
+            'blocking' => true,
+            'redirection' => 0,
+            'headers' => array('Content-Type' => 'application/json'),
+            'body' => wp_json_encode(array(
+                'plugin' => 'vidal-security-decoy',
+                'id' => $cont['id'],
+                'licencia' => $cont['licencia'],
+                'sitio' => home_url(),
+                'lote' => $lote_id,
+                'eventos' => $lote,
+            )),
+        ));
+        $aceptado = false;
+        if (!is_wp_error($resp)) {
+            $code = (int) wp_remote_retrieve_response_code($resp);
+            $aceptado = $code >= 200 && $code < 300;
+        }
+
+        // Fase 3 — confirmar (o soltar la marca) en una transaccion breve.
+        VIDASEDE_Store::transaccion('cola', function ($dir) use ($lote, $lote_id, $aceptado) {
+            $vuelo = get_option('vidasede_lote_en_vuelo', null);
+            if (!is_array($vuelo) || ($vuelo['id'] ?? '') !== $lote_id) {
+                return; // La marca ya no es de este lote: no tocar nada.
+            }
+            if ($aceptado) {
+                $f = self::fichero($dir);
+                $cola = VIDASEDE_Store::leer_json($f);
+                if (is_array($cola) && $cola) {
+                    // Retira exactamente los eventos enviados: la cola
+                    // pudo crecer mientras se transmitia (altas al final).
+                    foreach ($lote as $ev) {
+                        $buscado = wp_json_encode($ev);
+                        foreach ($cola as $i => $actual) {
+                            if (wp_json_encode($actual) === $buscado) {
+                                unset($cola[$i]);
+                                break;
+                            }
+                        }
+                    }
+                    VIDASEDE_Store::escribir_json($f, array_values($cola));
+                }
+            }
+            delete_option('vidasede_lote_en_vuelo');
+        });
+    }
+}
