@@ -12,6 +12,11 @@
  *  - Solo viajan tres datos: slug del plugin, URL del sitio y version.
  *  - La activacion de la licencia es un clic del administrador (consentimiento).
  *
+ * Version del modulo: 2026-11-16 — fusiona el nonce NO letal de la
+ * activacion (arreglo Geo 0.12.1) con el plan aprendido en activacion
+ * y latido y el metodo plan() (Decoy 0.5.0). Esta copia es la canonica:
+ * todos los plugins Vidal deben llevar ESTE mismo archivo.
+ *
  * Uso en el plugin anfitrion (archivo principal):
  *   require_once __DIR__ . '/includes/vidal-contador.php';
  *   Vidal_Contador::registrar('mi-plugin', MI_VERSION, __FILE__, 'Mi Plugin');
@@ -124,7 +129,19 @@ class Vidal_Contador
         if (!current_user_can('activate_plugins')) {
             wp_die('Sin permisos.');
         }
-        check_admin_referer('vidal_contador_activar_' . $slug);
+        // El hook admin_post_vidal_contador_activar es COMPARTIDO: cada
+        // plugin Vidal que registra el contador añade su propio gestor, y
+        // el envio trae el nonce de UN solo plugin. Si el nonce no es de
+        // ESTE plugin, este gestor se retira en silencio y deja que el
+        // gestor del plugin correcto reciba el envio. Morir aqui con
+        // check_admin_referer rompia la activacion FREE de todos los
+        // demas plugins del sitio: el primer gestor registrado mataba
+        // los envios de los otros con «El enlace que has seguido ha
+        // caducado» antes de que su gestor corriera (arreglo 0.12.1).
+        $nonce = isset($_REQUEST['_wpnonce']) ? sanitize_text_field(wp_unslash($_REQUEST['_wpnonce'])) : '';
+        if (!wp_verify_nonce($nonce, 'vidal_contador_activar_' . $slug)) {
+            return;
+        }
 
         $cfg = isset(self::$plugins[$slug]) ? self::$plugins[$slug] : array('version' => '', 'nombre' => $slug);
         $res = self::llamar('/activar', array(

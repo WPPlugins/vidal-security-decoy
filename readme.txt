@@ -4,7 +4,7 @@ Tags: security, honeypot, decoy, login, deception
 Requires at least: 5.8
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 0.5.0
+Stable tag: 0.5.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -108,6 +108,9 @@ This service is provided by Vidal Digital Miami. Terms of service: https://v8.vi
 The "Open a support ticket" button in the plugin panel opens https://vidalforensics.com/decoy-support.html in your browser with the site URL, the plugin version and the form language prefilled. This happens only when you click the button; nothing is sent in the background.
 
 == Changelog ==
+
+= 0.5.1 =
+* Fix: the verdict colours in the traffic panel now match the summary at the top — probable people are green, good bots are blue. Display only; the classification itself is unchanged.
 
 = 0.5.0 =
 * One single source: the WordPress.org package and the author's own channel now ship the same code (the only difference is the channel's own updater file, which this package omits). Prefixes are vidasede everywhere, as in 0.3.7+.

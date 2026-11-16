@@ -534,7 +534,7 @@ class VIDASEDE_Trafico
             if (!$bots) {
                 echo '<p>Ningún bot contado todavía.</p>';
             } else {
-                $veredictos = array('bueno' => '🟢 Bueno', 'sospechoso' => '🟡 Sospechoso', 'malo' => '🔴 MALO PROBADO');
+                $veredictos = array('bueno' => '🔵 Bueno', 'sospechoso' => '🟡 Sospechoso', 'malo' => '🔴 MALO PROBADO');
                 echo '<table class="widefat striped" style="max-width:860px;"><thead><tr><th>Bot</th><th>Veredicto</th><th>Visitas</th><th>Última vez</th><th>IP</th></tr></thead><tbody>';
                 foreach ($bots as $b) {
                     $clase = (string) ($b['clase'] ?? 'sospechoso');
