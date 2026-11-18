@@ -434,7 +434,7 @@ class VIDASEDE_Admin
         echo '</div>';
         }
 
-        // ---- Tráfico real (0.4.5; repartido en vistas en 0.6.5) ----
+        // ---- Tráfico (0.4.5; repartido en vistas en 0.6.5) ----
         if ($vista === 'panel') {
             VIDASEDE_Trafico::bloque_titulares();
         }

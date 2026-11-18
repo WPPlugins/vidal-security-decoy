@@ -4,7 +4,7 @@ Tags: security, honeypot, decoy, login, deception
 Requires at least: 5.8
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 0.6.7
+Stable tag: 0.6.8
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -29,9 +29,9 @@ The mirage dangles one more prize: a "full site backup" download at a predictabl
 
 Those events are recorded locally like every other decoy event. They only leave your site if you turned on the optional sensor network described below.
 
-= Real traffic: how many of your visits are people? (new in 0.3.9) =
+= Traffic: how many of your visits are people? (new in 0.3.9) =
 
-The panel now answers the question owners actually ask — "how many real people are visiting my website?" — by quietly classifying the public front-end page loads it counts locally:
+The panel now answers the question owners actually ask — "how many people are visiting my website?" — by quietly classifying the public front-end page loads it counts locally:
 
 * **Likely person** — an ordinary browser with no marks against it.
 * **Good bot** — a known crawler, named: Googlebot, Bingbot, DuckDuckBot, Yandex, Baidu, Applebot, and other recognisable crawlers.
@@ -48,7 +48,7 @@ What exactly is counted, and where it stays:
 * This traffic data never leaves your site: it creates no decoy event and is never part of the sensor-network reports described below.
 * The headline figure is labelled as what it is: a probable classification with a margin of error, shown next to the number in the panel. A bot disguised as a browser counts as an unconfirmed person until it either runs the beacon or the trap catches it.
 
-The summary (people today and over 7 days, the class split, the named bot list with verdicts) is free. The Pro plan unlocks the 30-day daily history, the per-IP detail and the per-page time series for real customers.
+The summary (people today and over 7 days, the class split, the named bot list with verdicts) is free. The Pro plan unlocks the 30-day daily history, the per-IP detail and the per-page time series for probable people.
 
 = The secret door (new in 0.2) =
 WordPress will not let anyone rename the wp-admin folder — but the door attackers actually use is the **login**, and that one moves:
@@ -109,6 +109,9 @@ This service is provided by Vidal Digital Miami. Terms of service: https://v8.vi
 The "Open a support ticket" button in the plugin panel opens https://vidalforensics.com/decoy-support.html in your browser with the site URL, the plugin version and the form language prefilled. This happens only when you click the button; nothing is sent in the background.
 
 == Changelog ==
+
+= 0.6.8 =
+* Honest wording in the traffic statistics: the panel section is now simply called "Traffic" instead of "Real traffic", and the people filter is "People" instead of "Real customers". The figures were always a probable classification — verified people (browsers checked by the beacon), unconfirmed visitors and page views — and the labels now say exactly that, with no word claiming more certainty than the measurement has. Wording only — counting and classification are unchanged.
 
 = 0.6.7 =
 * Real traffic, honestly counted: the headline no longer counts page views as people. "Verified people" now counts each distinct visitor once per day — and only when their browser actually ran the plugin's own tiny JavaScript beacon (a real browser runs it; most disguised scrapers never do). Distinct visitors without the beacon stay listed as "Unconfirmed", and page views are still shown, as a secondary figure. The beacon is served by the plugin itself, calls back to the same site with a signed single-use token, sets no cookies and uses no external service. Visitor hashes still live only 48 hours; afterwards only their count is kept. Classification of good/suspicious/proven-bad bots is unchanged.

@@ -1,9 +1,9 @@
 <?php
 /**
- * Vidal Security Decoy — «Tráfico real» (0.4.5; incrementos 0.4.7; bots de IA 0.6.0).
+ * Vidal Security Decoy — «Tráfico» (0.4.5; incrementos 0.4.7; bots de IA 0.6.0).
  *
  * El señuelo ya sabía quién ataca; ahora el panel responde también a
- * la pregunta que el dueño hace de verdad: «¿cuántas personas reales
+ * la pregunta que el dueño hace de verdad: «¿cuántas personas
  * están visitando mi web?». Para eso el plugin cuenta las cargas de
  * página del frontal y clasifica cada visita por señales locales:
  *
@@ -901,7 +901,7 @@ class VIDASEDE_Trafico
         $t7 = $v['t7'];
         $total7 = $v['total7'];
         echo '<div class="card" style="max-width:860px;padding:16px 20px;">'
-            . '<h2 style="margin-top:0;">👥 Tráfico real — ¿cuántas personas visitan tu web?</h2>';
+            . '<h2 style="margin-top:0;">👥 Tráfico — ¿cuántas personas visitan tu web?</h2>';
         if ($total7 === 0 && $personas_hoy === 0) {
             echo '<p>Todavía no hay visitas contadas: el conteo empieza con las próximas cargas de página del sitio. '
                 . 'Solo se cuentan visitas del frontal público (ni el panel, ni usuarios conectados, ni las páginas del propio señuelo).</p>';
@@ -918,7 +918,7 @@ class VIDASEDE_Trafico
     }
 
     /**
-     * Vista Tráfico (0.6.5): la sección completa de «Tráfico real»
+     * Vista Tráfico (0.6.5): la sección completa de «Tráfico»
      * con sus tablas y el detalle Pro (sin la sección de bots de
      * IA, que vive en su propia vista).
      */
@@ -937,7 +937,7 @@ class VIDASEDE_Trafico
         }
         $base = admin_url('admin.php?page=vidal-security-decoy&vista=trafico');
         echo '<div class="card" id="trafico" style="max-width:860px;padding:16px 20px;">'
-            . '<h2 style="margin-top:0;">👥 Tráfico real — ¿cuántas personas visitan tu web?</h2>';
+            . '<h2 style="margin-top:0;">👥 Tráfico — ¿cuántas personas visitan tu web?</h2>';
         if ($total7 === 0 && $personas_hoy === 0) {
             echo '<p>Todavía no hay visitas contadas: el conteo empieza con las próximas cargas de página del sitio. '
                 . 'Solo se cuentan visitas del frontal público (ni el panel, ni usuarios conectados, ni las páginas del propio señuelo).</p>';
@@ -949,10 +949,10 @@ class VIDASEDE_Trafico
                 . wp_kses_post(self::barra('🟡 Bots sospechosos', $t7['sospechoso'], $total7, '#dba617'))
                 . wp_kses_post(self::barra('🔴 Bots malos probados', $t7['malo'], $total7, '#b32d2e'));
         }
-        // Filtro «Clientes reales | Bots».
+        // Filtro «Personas | Bots».
         echo '<p style="margin:14px 0 4px;">'
             . '<a class="button' . ($vista === 'resumen' ? ' button-primary' : '') . '" href="' . esc_url($base . '&vidasede_vista=resumen#trafico') . '">Resumen</a> '
-            . '<a class="button' . ($vista === 'personas' ? ' button-primary' : '') . '" href="' . esc_url($base . '&vidasede_vista=personas#trafico') . '">Clientes reales</a> '
+            . '<a class="button' . ($vista === 'personas' ? ' button-primary' : '') . '" href="' . esc_url($base . '&vidasede_vista=personas#trafico') . '">Personas</a> '
             . '<a class="button' . ($vista === 'bots' ? ' button-primary' : '') . '" href="' . esc_url($base . '&vidasede_vista=bots#trafico') . '">Bots</a></p>';
         if ($vista === 'personas') {
             $top = self::top_paginas($d, 7, 10);
@@ -1007,7 +1007,7 @@ class VIDASEDE_Trafico
         echo '<h3>📊 Detalle completo ' . ($pro ? '' : '🔒 <span style="color:#666;">(Pro)</span>') . '</h3>';
         if (!$pro) {
             echo '<p style="color:#666;">Con el plan Pro este bloque abre el historial de <strong>30 días</strong> día a día, '
-                . 'el detalle por IP de sospechosos y malos probados, la evolución de las páginas de tus clientes reales y qué páginas leen los bots de IA. '
+                . 'el detalle por IP de sospechosos y malos probados, la evolución de las páginas visitadas por personas probables y qué páginas leen los bots de IA. '
                 . 'El resumen de arriba — personas hoy y en 7 días, el reparto y los bots con veredicto — es y seguirá siendo gratis.</p>';
         } else {
             echo '<h4>Historial de 30 días</h4>'
@@ -1038,7 +1038,7 @@ class VIDASEDE_Trafico
                 echo '</tbody></table>';
             }
             $top = self::top_paginas($d, 7, 10);
-            echo '<h4>Páginas de clientes reales: evolución (7 días)</h4>';
+            echo '<h4>Páginas de personas: evolución (7 días)</h4>';
             if (!$top) {
                 echo '<p>Sin páginas contadas todavía.</p>';
             } else {

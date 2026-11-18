@@ -3,7 +3,7 @@
  * Plugin Name:       Vidal Security Decoy
  * Plugin URI:        https://vidalforensics.com
  * Description:       La tecnología de engaño de las grandes empresas, por primera vez en tu web pequeña, gratis. Quien insiste adivinando tu contraseña «entra» a un panel falso con datos inventados y canarios rastreables, mientras tu panel real ni se entera. Gratis con licencia FREE opcional: solo cuenta la instalación y da identidad a tu sensor en la red de Vidal.
- * Version:           0.6.7
+ * Version:           0.6.8
  * Author:            Vidal Digital Miami
  * Author URI:        https://vidaldigitalmiami.com
  * License:           GPL-2.0-or-later
@@ -17,7 +17,7 @@ if (!defined('ABSPATH')) {
     exit;
 }
 
-define('VIDASEDE_VERSION', '0.6.7');
+define('VIDASEDE_VERSION', '0.6.8');
 
 require_once __DIR__ . '/includes/vidal-contador.php';
 // El actualizador del canal propio es la UNICA pieza que el paquete de
@@ -203,7 +203,7 @@ add_action('admin_init', array('VIDASEDE_Trap', 'interceptar_admin'), 0);
 add_action('init', array('VIDASEDE_Trap', 'interceptar_admin_temprano'), 2);
 add_action('init', array('VIDASEDE_Trap', 'honeytoken'));
 
-// Tráfico real (0.4.5): conteo local y agregado de visitas del frontal.
+// Tráfico (0.4.5): conteo local y agregado de visitas del frontal.
 add_action('template_redirect', array('VIDASEDE_Trafico', 'contar_visita'), 20);
 
 // Señal JavaScript del tráfico (0.6.7): la baliza que distingue al
