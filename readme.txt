@@ -4,7 +4,7 @@ Tags: security, honeypot, decoy, login, deception
 Requires at least: 5.8
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 0.6.1
+Stable tag: 0.6.7
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -44,8 +44,9 @@ What exactly is counted, and where it stays:
 * Visits are counted at the moment WordPress serves the page, so if a full-page cache (a caching plugin or your hosting) serves a visit without running PHP, that visit is never counted: read every figure as a floor — the minimum that certainly happened — never as a complete census.
 * The counting is entirely local: daily counters per class and a per-bot summary (name, verdict, visit count, last seen, and the IP of suspicious or proven-bad bots — the same kind of attacker IP data the decoy already stores in its event log). * The aggregate lives in the same evidence store as the rest of the decoy's data: a private folder outside the public root when the server allows it, otherwise a sealed folder under uploads or wp-content. Since 0.5.0 every data file is encrypted at rest with AES-256-GCM (the key lives in a WordPress option, never in the data folder) and saved as a PHP file with a guard line, so it is protected against direct web access even on Nginx or IIS servers; files written by older versions in plain form are migrated to the encrypted form automatically on first use.
 * For visitors classified as people, no IP address or personal data is stored — only an irreversible one-way hash of IP + browser string, used to estimate how many visitors return from one day to the next. Those hashes are deleted after 48 hours.
+* Since 0.6.7 the headline counts people, not pages: each distinct visitor counts once per day, and only as a "verified" person if their browser ran the plugin's own tiny JavaScript beacon (served by the plugin itself, calling back to the same site with a signed single-use token — no cookies, no external service). Distinct visitors without the beacon are shown separately as "unconfirmed", and page views remain visible as a secondary figure.
 * This traffic data never leaves your site: it creates no decoy event and is never part of the sensor-network reports described below.
-* The headline figure is labelled as what it is: a probable classification with a margin of error, shown next to the number in the panel. A bot disguised as a browser counts as a person until the trap catches it.
+* The headline figure is labelled as what it is: a probable classification with a margin of error, shown next to the number in the panel. A bot disguised as a browser counts as an unconfirmed person until it either runs the beacon or the trap catches it.
 
 The summary (people today and over 7 days, the class split, the named bot list with verdicts) is free. The Pro plan unlocks the 30-day daily history, the per-IP detail and the per-page time series for real customers.
 
@@ -108,6 +109,24 @@ This service is provided by Vidal Digital Miami. Terms of service: https://v8.vi
 The "Open a support ticket" button in the plugin panel opens https://vidalforensics.com/decoy-support.html in your browser with the site URL, the plugin version and the form language prefilled. This happens only when you click the button; nothing is sent in the background.
 
 == Changelog ==
+
+= 0.6.7 =
+* Real traffic, honestly counted: the headline no longer counts page views as people. "Verified people" now counts each distinct visitor once per day — and only when their browser actually ran the plugin's own tiny JavaScript beacon (a real browser runs it; most disguised scrapers never do). Distinct visitors without the beacon stay listed as "Unconfirmed", and page views are still shown, as a secondary figure. The beacon is served by the plugin itself, calls back to the same site with a signed single-use token, sets no cookies and uses no external service. Visitor hashes still live only 48 hours; afterwards only their count is kept. Classification of good/suspicious/proven-bad bots is unchanged.
+
+= 0.6.6 =
+* Polish: the plugin's official icon now sits next to the panel title on every view, so the panel carries the Decoy brand like a proper product. Display only — no behaviour changes.
+
+= 0.6.5 =
+* The panel is now organised into views with navigation buttons at the top, like Vidal Security AI: Panel (trap status, network queue and the big traffic and network headlines), Traffic (the full "Real traffic" section with its tables), AI Bots (the AI bot registry with purposes and verification), Network (the decoy network quarantine, flagged IPs, flag-an-IP form and clear-flags) and Settings (licence with the "★ Buy Pro" button under it, the switches and the secret door with its slug). The plan badge and the view buttons show on every view, and each form now returns to its own view. Display only — no behaviour changes.
+
+= 0.6.4 =
+* Clarity: the top of the panel now shows only the site's current plan ("Plan: FREE" / "Plan: PRO" / "Plan: SIN ACTIVAR") with nothing beside or below it that could read as a second state. The "★ Buy Pro" button moved down into the licence section, under the licence status line, where it reads as the purchase action it is; it still shows only when the site is not Pro yet. Display only — no behaviour changes.
+
+= 0.6.3 =
+* Clarity: the plan badge at the top of the panel now reads "Plan: FREE" / "Plan: PRO" instead of a bare FREE / PRO, so the site's current plan can no longer be confused with the upgrade button next to it — and that button now reads "★ Buy Pro" in both panel languages. Display only — no behaviour changes.
+
+= 0.6.2 =
+* New: a "Go Pro" button at the top of the panel, next to the plan badge, shown whenever the site is not Pro yet — free licence or no licence — linking straight to the purchase page in a new tab. It hides itself once a Pro plan is active.
 
 = 0.6.1 =
 * Fix: the sensor-network report schedule could be lost forever on sites that upgraded from pre-0.5.0 builds. The 0.5.0 upgrade migration removed the old scheduled report (vsd_reportar_eventos), and nothing re-created the new one outside the activation hook — which an upgrade never runs — so on those sites the queued trap events never travelled to the Vidal central and the local queue grew without ever draining. The schedule is now self-healing: if the report event is missing, it is re-created automatically, exactly like the network quarantine schedule already was. Events already queued are kept and leave on the next run — nothing is lost.

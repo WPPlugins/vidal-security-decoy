@@ -24,6 +24,15 @@
  * la semilla de la instalación) que vive 48 horas y sirve para estimar
  * cuántos «vuelven». Ningún dato de este conteo sale del sitio: no
  * crea eventos del registro ni entra en la cola del reportero de red.
+ *
+ * 0.6.7 — el titular cuenta PERSONAS, no páginas: «Personas
+ * verificadas» son los visitantes distintos del día cuyo navegador
+ * ejecutó la señal JavaScript del propio plugin (una baliza mínima,
+ * sin servicios externos, con token de un solo uso atado a una
+ * ventana de 10 minutos); los distintos sin señal quedan «Sin
+ * confirmar» y las páginas vistas pasan a dato secundario. Los
+ * hashes siguen viviendo 48 horas: al salir de esa ventana se
+ * congela solo su CONTEO (unicos_n / verif_n), nunca el hash.
  */
 
 if (!defined('ABSPATH')) {
@@ -34,6 +43,9 @@ class VIDASEDE_Trafico
 {
     const FICHERO    = 'trafico.json';
     const DELTA      = 'trafico-delta.jsonl';
+    const BALIZA_FICHERO = 'baliza.json'; // tokens de la señal JS ya gastados
+    const BALIZA_VENTANA = 600;           // ventana del token de la baliza (s)
+    const BALIZA_MAX = 4000;              // tokens gastados guardados como mucho
     const DELTA_MAX  = 524288; // 512 KB de incrementos: al pasar, la visita consolida
     const DIAS_MAX   = 35;   // historial de agregados (35 días)
     const BOTS_MAX   = 200;  // entradas en el resumen por bot/IP
@@ -282,6 +294,144 @@ class VIDASEDE_Trafico
         self::anotar($clase, $nombre, $ip, $ruta, $ua, $ia ? (string) $ia['clave'] : '');
     }
 
+    // ---------------------------------------------------------------
+    // Señal JavaScript (0.6.7): la baliza que separa al navegador
+    // real del disfrazado. El script es del propio plugin, sin
+    // servicios externos; llama a una dirección del propio sitio
+    // con un token firmado de un solo uso (ventana de 10 minutos,
+    // atado a la semilla de la instalación). El endpoint deriva el
+    // hash del visitante de SU propia petición (misma IP y mismo
+    // user-agent que la visita), así una página cacheada con un
+    // token ajeno no marca a nadie equivocado: marca, como mucho,
+    // a quien de verdad ejecuta el script.
+    // ---------------------------------------------------------------
+
+    /** Token de baliza para la ventana actual: w<ventana>.<azar>.<firma>. */
+    private static function token_baliza()
+    {
+        $w = intdiv(time(), self::BALIZA_VENTANA);
+        try {
+            $r = bin2hex(random_bytes(8));
+        } catch (Exception $e) {
+            $r = substr(hash('sha256', uniqid('', true)), 0, 16);
+        }
+        $mac = substr(hash_hmac('sha256', 'baliza|' . $w . '|' . $r, VIDASEDE_Store::semilla()), 0, 16);
+        return 'w' . $w . '.' . $r . '.' . $mac;
+    }
+
+    /** ¿Token bien firmado y dentro de su ventana (la actual o la anterior)? */
+    private static function baliza_token_valido($token)
+    {
+        if (!is_string($token) || !preg_match('/^w(\d+)\.([0-9a-f]{16})\.([0-9a-f]{16})$/', $token, $m)) {
+            return false;
+        }
+        $w = (int) $m[1];
+        $actual = intdiv(time(), self::BALIZA_VENTANA);
+        if ($w !== $actual && $w !== $actual - 1) {
+            return false;
+        }
+        $mac = substr(hash_hmac('sha256', 'baliza|' . $w . '|' . $m[2], VIDASEDE_Store::semilla()), 0, 16);
+        return hash_equals($mac, $m[3]);
+    }
+
+    /**
+     * Gasta un token para un visitante: true solo la primera vez.
+     * Los gastados viven en su propio fichero protegido, podados
+     * por edad (nunca antes de que su ventana deje de valer).
+     */
+    private static function baliza_gastar($token, $hash)
+    {
+        $clave = hash('sha256', $token . '|' . $hash);
+        $gastado = false;
+        VIDASEDE_Store::transaccion('baliza', function ($dir) use ($clave, &$gastado) {
+            $f = $dir . '/' . self::BALIZA_FICHERO;
+            $d = VIDASEDE_Store::leer_json($f);
+            if (!is_array($d) || !isset($d['g']) || !is_array($d['g'])) {
+                $d = array('g' => array());
+            }
+            $limite = time() - 2 * self::BALIZA_VENTANA - 60;
+            foreach ($d['g'] as $k => $ts) {
+                if ((int) $ts < $limite) {
+                    unset($d['g'][$k]);
+                }
+            }
+            if (isset($d['g'][$clave])) {
+                VIDASEDE_Store::escribir_json($f, $d);
+                return;
+            }
+            $d['g'][$clave] = time();
+            if (count($d['g']) > self::BALIZA_MAX) {
+                asort($d['g']);
+                $d['g'] = array_slice($d['g'], -self::BALIZA_MAX, null, true);
+            }
+            VIDASEDE_Store::escribir_json($f, $d);
+            $gastado = true;
+        });
+        return $gastado;
+    }
+
+    /**
+     * Sirve la baliza en el frontal público, solo a quien la visita
+     * clasifica como persona probable (las mismas exclusiones que
+     * contar_visita: ni panel, ni conectados, ni feeds ni assets).
+     */
+    public static function gancho_baliza_script()
+    {
+        if (is_admin() || is_user_logged_in()) {
+            return;
+        }
+        if ((defined('DOING_AJAX') && DOING_AJAX) || (defined('REST_REQUEST') && REST_REQUEST)) {
+            return;
+        }
+        if (function_exists('is_feed') && (is_feed() || is_robots() || is_trackback())) {
+            return;
+        }
+        $pagenow = isset($GLOBALS['pagenow']) ? (string) $GLOBALS['pagenow'] : '';
+        if (in_array($pagenow, array('wp-login.php', 'wp-cron.php', 'xmlrpc.php'), true)) {
+            return;
+        }
+        $ua = isset($_SERVER['HTTP_USER_AGENT']) ? substr(sanitize_text_field(wp_unslash($_SERVER['HTTP_USER_AGENT'])), 0, 300) : '';
+        $ip = VIDASEDE_Store::ip();
+        $marcada = $ip !== '' && VIDASEDE_Store::esta_marcada($ip);
+        list($clase) = self::clasificar($ua, $marcada);
+        if ($clase !== 'persona') {
+            return;
+        }
+        $url = plugins_url('assets/baliza.js', dirname(__DIR__) . '/vidal-security-decoy.php');
+        wp_enqueue_script('vidasede-baliza', $url, array(), VIDASEDE_VERSION, true);
+        $destino = add_query_arg('vidasede_baliza', self::token_baliza(), home_url('/'));
+        wp_add_inline_script('vidasede-baliza', 'window.vidasedeBaliza={u:' . wp_json_encode($destino) . '};', 'before');
+    }
+
+    /**
+     * El endpoint de la baliza (init): si la petición trae el
+     * parámetro, se atiende y se sale — 204 si marcó, 403 si el
+     * token no vale o ya se gastó. Sin parámetro, no es para él.
+     */
+    public static function atender_baliza()
+    {
+        if (!isset($_GET['vidasede_baliza'])) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Public beacon endpoint: authenticity comes from the signed one-time token, verified below; there is no session or state-changing admin action.
+            return;
+        }
+        $token = isset($_GET['vidasede_baliza']) ? sanitize_text_field(wp_unslash($_GET['vidasede_baliza'])) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Same signed-token endpoint as above.
+        $ok = false;
+        if (self::baliza_token_valido($token)) {
+            $ua = isset($_SERVER['HTTP_USER_AGENT']) ? substr(sanitize_text_field(wp_unslash($_SERVER['HTTP_USER_AGENT'])), 0, 300) : '';
+            $ip = VIDASEDE_Store::ip();
+            $marcada = $ip !== '' && VIDASEDE_Store::esta_marcada($ip);
+            list($clase) = self::clasificar($ua, $marcada);
+            if ($clase === 'persona' && $ip !== '') {
+                $hash = self::hash_visitante($ip, $ua);
+                if (self::baliza_gastar($token, $hash)) {
+                    self::marcar_js($hash);
+                    $ok = true;
+                }
+            }
+        }
+        status_header($ok ? 204 : 403);
+        exit;
+    }
+
     /** Hash de visitante: de un solo sentido, nunca sale del sitio. */
     private static function hash_visitante($ip, $ua)
     {
@@ -311,10 +461,6 @@ class VIDASEDE_Trafico
      */
     public static function anotar($clase, $nombre, $ip, $ruta, $ua, $ia = '')
     {
-        $dir = VIDASEDE_Store::dir();
-        if (!$dir) {
-            return;
-        }
         $ev = array(
             'd'  => gmdate('Y-m-d'),
             't'  => time(),
@@ -325,6 +471,35 @@ class VIDASEDE_Trafico
             'h'  => ($clase === 'persona' && $ip !== '') ? self::hash_visitante($ip, $ua) : '',
             'ia' => (string) $ia,
         );
+        self::anexar($ev);
+    }
+
+    /**
+     * Marca «con señal JS» el hash de un visitante (0.6.7): la baliza
+     * de su navegador llegó con un token válido. Es otro incremento
+     * del mismo fichero; al consolidar solo marca si ese hash ya
+     * contó como persona ese día (verificadas ⊆ distintos, siempre).
+     */
+    public static function marcar_js($hash)
+    {
+        if (!is_string($hash) || $hash === '') {
+            return;
+        }
+        self::anexar(array(
+            'd' => gmdate('Y-m-d'),
+            't' => time(),
+            'c' => 'js',
+            'h' => $hash,
+        ));
+    }
+
+    /** Anexa un incremento al fichero delta, cifrado y con su bloqueo. */
+    private static function anexar(array $ev)
+    {
+        $dir = VIDASEDE_Store::dir();
+        if (!$dir) {
+            return;
+        }
         $linea = wp_json_encode($ev);
         if ($linea === false) {
             return;
@@ -411,6 +586,23 @@ class VIDASEDE_Trafico
     /** Aplica un incremento al agregado: la misma logica que contaba en linea. */
     private static function aplicar(&$d, $ev)
     {
+        // Señal JS (0.6.7): no suma visitas; marca el hash como
+        // verificado SOLO si ya contó como persona ese día.
+        if ((string) ($ev['c'] ?? '') === 'js') {
+            $dia_ev = (string) ($ev['d'] ?? gmdate('Y-m-d'));
+            if (!isset($d['dias'][$dia_ev]) || !is_array($d['dias'][$dia_ev])) {
+                $d['dias'][$dia_ev] = array('persona' => 0, 'bueno' => 0, 'sospechoso' => 0, 'malo' => 0,
+                    'paginas' => array(), 'unicos' => array(), 'unicos_js' => array());
+            }
+            $hash = (string) ($ev['h'] ?? '');
+            if ($hash !== '' && isset($d['dias'][$dia_ev]['unicos'][$hash])) {
+                if (!isset($d['dias'][$dia_ev]['unicos_js']) || !is_array($d['dias'][$dia_ev]['unicos_js'])) {
+                    $d['dias'][$dia_ev]['unicos_js'] = array();
+                }
+                $d['dias'][$dia_ev]['unicos_js'][$hash] = 1;
+            }
+            return;
+        }
         $clase = (string) ($ev['c'] ?? '');
         if (!in_array($clase, array('persona', 'bueno', 'sospechoso', 'malo'), true)) {
             return;
@@ -418,7 +610,7 @@ class VIDASEDE_Trafico
         $dia_ev = (string) ($ev['d'] ?? gmdate('Y-m-d'));
         if (!isset($d['dias'][$dia_ev]) || !is_array($d['dias'][$dia_ev])) {
             $d['dias'][$dia_ev] = array('persona' => 0, 'bueno' => 0, 'sospechoso' => 0, 'malo' => 0,
-                'paginas' => array(), 'unicos' => array());
+                'paginas' => array(), 'unicos' => array(), 'unicos_js' => array());
         }
         $dia = &$d['dias'][$dia_ev];
         $dia[$clase] = (int) ($dia[$clase] ?? 0) + 1;
@@ -498,7 +690,18 @@ class VIDASEDE_Trafico
                 continue;
             }
             if ($f !== $hoy && $f !== $ayer) {
+                // Los hashes solo viven 48 h. Antes de vaciarlos se
+                // congela su CONTEO (0.6.7): un número por día, sin
+                // ningún hash, para que el titular de 7 días siga
+                // contando personas distintas y no páginas.
+                if (!isset($d['dias'][$f]['unicos_n'])) {
+                    $d['dias'][$f]['unicos_n'] = count((array) ($d['dias'][$f]['unicos'] ?? array()));
+                }
+                if (!isset($d['dias'][$f]['verif_n'])) {
+                    $d['dias'][$f]['verif_n'] = count((array) ($d['dias'][$f]['unicos_js'] ?? array()));
+                }
                 $d['dias'][$f]['unicos'] = array(); // Los hashes solo viven 48 h.
+                $d['dias'][$f]['unicos_js'] = array();
             }
             if (count((array) ($d['dias'][$f]['paginas'] ?? array())) > self::PAGINAS_MAX) {
                 arsort($d['dias'][$f]['paginas']);
@@ -558,6 +761,51 @@ class VIDASEDE_Trafico
         return count(array_intersect_key($a, $b));
     }
 
+    /**
+     * Visitantes DISTINTOS de un día (0.6.7): el conjunto de hashes
+     * mientras vive (hoy y ayer) o su conteo congelado al podar.
+     * Los días anteriores a la 0.6.7 sin conjunto ni conteo dan 0:
+     * no se inventa lo que no se midió.
+     */
+    public static function unicos_dia(array $d, $fecha)
+    {
+        $dia = (array) ($d['dias'][$fecha] ?? array());
+        if (isset($dia['unicos_n'])) {
+            return (int) $dia['unicos_n'];
+        }
+        return count((array) ($dia['unicos'] ?? array()));
+    }
+
+    /** Distintos de un día cuyo navegador ejecutó la señal JS (0.6.7). */
+    public static function verif_dia(array $d, $fecha)
+    {
+        $dia = (array) ($d['dias'][$fecha] ?? array());
+        if (isset($dia['verif_n'])) {
+            return (int) $dia['verif_n'];
+        }
+        return count((array) ($dia['unicos_js'] ?? array()));
+    }
+
+    /** Suma de distintos por día en los últimos N días (como «vuelven», por día). */
+    public static function unicos_rango(array $d, $dias_atras)
+    {
+        $n = 0;
+        for ($i = 0; $i < $dias_atras; $i++) {
+            $n += self::unicos_dia($d, gmdate('Y-m-d', time() - $i * DAY_IN_SECONDS));
+        }
+        return $n;
+    }
+
+    /** Suma de verificados por día en los últimos N días. */
+    public static function verif_rango(array $d, $dias_atras)
+    {
+        $n = 0;
+        for ($i = 0; $i < $dias_atras; $i++) {
+            $n += self::verif_dia($d, gmdate('Y-m-d', time() - $i * DAY_IN_SECONDS));
+        }
+        return $n;
+    }
+
     /** Páginas más vistas por personas en los últimos N días. */
     public static function top_paginas(array $d, $dias_atras, $tope = 10)
     {
@@ -592,36 +840,111 @@ class VIDASEDE_Trafico
             . '<strong>' . esc_html((string) $n) . '</strong> <span style="color:#666;">(' . esc_html((string) $pct) . ' %)</span></div>';
     }
 
-    public static function bloque_panel()
+    /**
+     * Datos comunes de las vistas de tráfico (0.6.5): el mismo
+     * agregado de siempre, calculado una vez por método público.
+     */
+    private static function datos_vistas()
     {
         $d = self::datos();
         $hoy_f = gmdate('Y-m-d');
         $hoy = (array) ($d['dias'][$hoy_f] ?? array());
-        $personas_hoy = (int) ($hoy['persona'] ?? 0);
         $t7 = self::totales($d, 7);
-        $total7 = $t7['persona'] + $t7['bueno'] + $t7['sospechoso'] + $t7['malo'];
+        return array(
+            'd'            => $d,
+            'hoy'          => $hoy,
+            'personas_hoy' => (int) ($hoy['persona'] ?? 0),
+            'unicos_hoy'   => self::unicos_dia($d, $hoy_f),
+            'verif_hoy'    => self::verif_dia($d, $hoy_f),
+            'unicos_7'     => self::unicos_rango($d, 7),
+            'verif_7'      => self::verif_rango($d, 7),
+            't7'           => $t7,
+            'total7'       => $t7['persona'] + $t7['bueno'] + $t7['sospechoso'] + $t7['malo'],
+            'pro'          => self::es_pro(),
+        );
+    }
+
+    /**
+     * El titular del tráfico (0.6.7), compartido por la vista Panel
+     * y la vista Tráfico: personas verificadas como número grande,
+     * sin confirmar como línea secundaria y páginas vistas aparte.
+     */
+    private static function titular_html(array $v)
+    {
+        $sin_hoy = max(0, $v['unicos_hoy'] - $v['verif_hoy']);
+        $sin_7 = max(0, $v['unicos_7'] - $v['verif_7']);
+        return '<p style="font-size:15px;margin:6px 0;">Personas verificadas hoy: <strong style="font-size:20px;">' . esc_html((string) $v['verif_hoy']) . '</strong>'
+            . ' <span style="color:#666;">(navegador real comprobado)</span></p>'
+            . '<p style="font-size:15px;margin:6px 0;">Sin confirmar hoy: <strong>' . esc_html((string) $sin_hoy) . '</strong>'
+            . ' <span style="color:#666;">(parece persona, sin comprobar)</span>'
+            . ' · Páginas vistas por personas hoy: <strong>' . esc_html((string) $v['personas_hoy']) . '</strong>'
+            . ' · Visitantes que vuelven hoy: <strong>' . esc_html((string) self::vuelven_hoy($v['d'])) . '</strong></p>'
+            . '<p style="font-size:15px;margin:6px 0;">Últimos 7 días — verificadas: <strong>' . esc_html((string) $v['verif_7']) . '</strong>'
+            . ' · sin confirmar: <strong>' . esc_html((string) $sin_7) . '</strong>'
+            . ' · páginas vistas por personas: <strong>' . esc_html((string) $v['t7']['persona']) . '</strong></p>'
+            . '<p style="color:#666;max-width:760px;">El número grande cuenta <strong>personas, no páginas</strong>: cada visitante distinto suma una vez al día, '
+            . 'y solo entra en «verificadas» si su navegador ejecuta la pequeña señal JavaScript del propio plugin — un navegador real la ejecuta; '
+            . 'la mayoría de los raspadores disfrazados, no. Quien parece persona pero no ejecuta la señal queda «sin confirmar», y las páginas vistas '
+            . 'se enseñan aparte. Sigue siendo una clasificación <strong>probable</strong>, no un censo: una persona tras una herramienta rara puede caer '
+            . 'en «sospechoso», y los rastreadores conocidos (Googlebot y compañía) se cuentan aparte y <strong>no</strong> inflan estas cifras.</p>';
+    }
+
+    /**
+     * Titular de tráfico para la vista Panel (0.6.5): los números
+     * grandes y el reparto, sin las tablas de detalle.
+     */
+    public static function bloque_titulares()
+    {
+        $v = self::datos_vistas();
+        $d = $v['d'];
+        $personas_hoy = $v['personas_hoy'];
+        $t7 = $v['t7'];
+        $total7 = $v['total7'];
+        echo '<div class="card" style="max-width:860px;padding:16px 20px;">'
+            . '<h2 style="margin-top:0;">👥 Tráfico real — ¿cuántas personas visitan tu web?</h2>';
+        if ($total7 === 0 && $personas_hoy === 0) {
+            echo '<p>Todavía no hay visitas contadas: el conteo empieza con las próximas cargas de página del sitio. '
+                . 'Solo se cuentan visitas del frontal público (ni el panel, ni usuarios conectados, ni las páginas del propio señuelo).</p>';
+        } else {
+            echo self::titular_html($v) // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Built only from escaped counts and fixed strings.
+                . '<h3 style="margin-bottom:4px;">Reparto de los últimos 7 días (' . esc_html((string) $total7) . ' visitas)</h3>'
+                . wp_kses_post(self::barra('🟢 Visitas de personas probables', $t7['persona'], $total7, '#008a20'))
+                . wp_kses_post(self::barra('🔵 Bots buenos (rastreadores)', $t7['bueno'], $total7, '#2271b1'))
+                . wp_kses_post(self::barra('🟡 Bots sospechosos', $t7['sospechoso'], $total7, '#dba617'))
+                . wp_kses_post(self::barra('🔴 Bots malos probados', $t7['malo'], $total7, '#b32d2e'));
+        }
+        echo '<p style="margin:12px 0 0;"><a class="button" href="' . esc_url(admin_url('admin.php?page=vidal-security-decoy&vista=trafico')) . '">Ver el tráfico completo</a></p>';
+        echo '</div>';
+    }
+
+    /**
+     * Vista Tráfico (0.6.5): la sección completa de «Tráfico real»
+     * con sus tablas y el detalle Pro (sin la sección de bots de
+     * IA, que vive en su propia vista).
+     */
+    public static function bloque_trafico()
+    {
+        $v = self::datos_vistas();
+        $d = $v['d'];
+        $hoy = $v['hoy'];
+        $personas_hoy = $v['personas_hoy'];
+        $t7 = $v['t7'];
+        $total7 = $v['total7'];
+        $pro = $v['pro'];
         $vista = isset($_GET['vidasede_vista']) ? sanitize_key(wp_unslash($_GET['vidasede_vista'])) : 'resumen';
         if (!in_array($vista, array('resumen', 'personas', 'bots'), true)) {
             $vista = 'resumen';
         }
-        $base = admin_url('admin.php?page=vidal-security-decoy');
-        $pro = self::es_pro();
-
+        $base = admin_url('admin.php?page=vidal-security-decoy&vista=trafico');
         echo '<div class="card" id="trafico" style="max-width:860px;padding:16px 20px;">'
             . '<h2 style="margin-top:0;">👥 Tráfico real — ¿cuántas personas visitan tu web?</h2>';
         if ($total7 === 0 && $personas_hoy === 0) {
             echo '<p>Todavía no hay visitas contadas: el conteo empieza con las próximas cargas de página del sitio. '
                 . 'Solo se cuentan visitas del frontal público (ni el panel, ni usuarios conectados, ni las páginas del propio señuelo).</p>';
         } else {
-            echo '<p style="font-size:15px;margin:6px 0;">Personas probables hoy: <strong style="font-size:20px;">' . esc_html((string) $personas_hoy) . '</strong>'
-                . ' · Últimos 7 días: <strong>' . esc_html((string) $t7['persona']) . '</strong>'
-                . ' · Visitantes que vuelven hoy: <strong>' . esc_html((string) self::vuelven_hoy($d)) . '</strong></p>'
-                . '<p style="color:#666;max-width:760px;">Clasificación <strong>probable</strong>, no un censo: se decide por las señales del navegador, '
-                . 'por los rastreadores conocidos y por la evidencia de la propia trampa. Hay un margen de error de unos puntos arriba o abajo: '
-                . 'un bot disfrazado de navegador cuenta como persona hasta que la trampa lo caza, y una persona tras una herramienta rara '
-                . 'puede caer en «sospechoso». Los rastreadores conocidos (Googlebot y compañía) se cuentan aparte y <strong>no</strong> inflan la cifra de personas.</p>'
+            echo self::titular_html($v) // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Built only from escaped counts and fixed strings.
                 . '<h3 style="margin-bottom:4px;">Reparto de los últimos 7 días (' . esc_html((string) $total7) . ' visitas)</h3>'
-                . wp_kses_post(self::barra('🟢 Personas probables', $t7['persona'], $total7, '#008a20'))
+                . wp_kses_post(self::barra('🟢 Visitas de personas probables', $t7['persona'], $total7, '#008a20'))
                 . wp_kses_post(self::barra('🔵 Bots buenos (rastreadores)', $t7['bueno'], $total7, '#2271b1'))
                 . wp_kses_post(self::barra('🟡 Bots sospechosos', $t7['sospechoso'], $total7, '#dba617'))
                 . wp_kses_post(self::barra('🔴 Bots malos probados', $t7['malo'], $total7, '#b32d2e'));
@@ -631,7 +954,6 @@ class VIDASEDE_Trafico
             . '<a class="button' . ($vista === 'resumen' ? ' button-primary' : '') . '" href="' . esc_url($base . '&vidasede_vista=resumen#trafico') . '">Resumen</a> '
             . '<a class="button' . ($vista === 'personas' ? ' button-primary' : '') . '" href="' . esc_url($base . '&vidasede_vista=personas#trafico') . '">Clientes reales</a> '
             . '<a class="button' . ($vista === 'bots' ? ' button-primary' : '') . '" href="' . esc_url($base . '&vidasede_vista=bots#trafico') . '">Bots</a></p>';
-
         if ($vista === 'personas') {
             $top = self::top_paginas($d, 7, 10);
             echo '<h3>Páginas más vistas por personas (7 días)</h3>';
@@ -644,10 +966,13 @@ class VIDASEDE_Trafico
                 }
                 echo '</tbody></table>';
             }
-            $unicos_hoy = count((array) ($hoy['unicos'] ?? array()));
+            $unicos_hoy = self::unicos_dia($d, gmdate('Y-m-d'));
+            $verif_hoy = self::verif_dia($d, gmdate('Y-m-d'));
             echo '<p>Visitantes distintos hoy (estimación por hash anónimo): <strong>' . esc_html((string) $unicos_hoy) . '</strong>'
+                . ' — verificados: <strong>' . esc_html((string) $verif_hoy) . '</strong>'
+                . ' · sin confirmar: <strong>' . esc_html((string) max(0, $unicos_hoy - $verif_hoy)) . '</strong>'
                 . ' · Que vuelven de ayer: <strong>' . esc_html((string) self::vuelven_hoy($d)) . '</strong>. '
-                . '<span style="color:#666;">El hash no identifica a nadie: es de un solo sentido y se borra a las 48 horas.</span></p>';
+                . '<span style="color:#666;">El hash no identifica a nadie: es de un solo sentido y se borra a las 48 horas; «verificado» es que su navegador ejecutó la señal JavaScript del plugin.</span></p>';
         }
 
         if ($vista === 'bots' || $vista === 'resumen') {
@@ -678,44 +1003,6 @@ class VIDASEDE_Trafico
             }
         }
 
-        // ---- Bots de IA (0.6.0) ----
-        $reg_ia = self::bots_ia();
-        $ia7 = array();
-        $prop7 = array('busqueda' => 0, 'usuario' => 0, 'entrenamiento' => 0);
-        for ($i = 0; $i < 7; $i++) {
-            $f = gmdate('Y-m-d', time() - $i * DAY_IN_SECONDS);
-            foreach ((array) ($d['dias'][$f]['ia_det'] ?? array()) as $k => $n) { $ia7[$k] = (int) ($ia7[$k] ?? 0) + (int) $n; }
-            foreach ((array) ($d['dias'][$f]['ia'] ?? array()) as $p => $n) { if (isset($prop7[$p])) { $prop7[$p] += (int) $n; } }
-        }
-        echo '<h3>🤖 Bots de IA (últimos 7 días)</h3>';
-        if (!$ia7) {
-            echo '<p>Todavía no ha pasado ningún bot de IA por aquí. Cuando ChatGPT, Claude o Perplexity vengan a leerte, aparecerán en esta lista: quién vino, a qué vino y si era de verdad.</p>';
-        } else {
-            $prop_txt = array('busqueda' => '🔍 Búsqueda', 'usuario' => '👤 A petición de un usuario', 'entrenamiento' => '📚 Entrenamiento');
-            $linea = array();
-            foreach ($prop_txt as $p => $txt) { if ($prop7[$p] > 0) { $linea[] = $txt . ': <strong>' . $prop7[$p] . '</strong>'; } }
-            echo '<p>' . wp_kses_post(implode(' · ', $linea)) . '</p>';
-            arsort($ia7);
-            echo '<table class="widefat striped" style="max-width:860px;"><thead><tr><th>Bot</th><th>Empresa</th><th>Viene a</th><th>Visitas</th><th>Verificación</th><th>Última vez</th></tr></thead><tbody>';
-            foreach ($ia7 as $clave_ia => $n_ia) {
-                if (!isset($reg_ia[$clave_ia])) { continue; }
-                $info_ia = $reg_ia[$clave_ia];
-                $g_ia = (array) ($d['ia'][$clave_ia] ?? array());
-                $ver_ia = self::estado_verificacion((string) ($g_ia['ip'] ?? ''), (string) $info_ia['rdns']);
-                $ver_txt = $ver_ia === 'si' ? '✅ Verificado' : ($ver_ia === 'no' ? '🎭 No verificado: posible impostor' : '—');
-                echo '<tr' . ($ver_ia === 'no' ? ' style="background:#fdf6e0;"' : '') . '><td>' . esc_html((string) $info_ia['nombre']) . '</td>'
-                    . '<td>' . esc_html((string) $info_ia['empresa']) . '</td>'
-                    . '<td>' . esc_html((string) ($prop_txt[$info_ia['proposito']] ?? $info_ia['proposito'])) . '</td>'
-                    . '<td><strong>' . esc_html((string) $n_ia) . '</strong></td>'
-                    . '<td>' . esc_html($ver_txt) . '</td>'
-                    . '<td>' . esc_html(!empty($g_ia['ultima']) ? date_i18n('Y-m-d H:i', (int) $g_ia['ultima']) : '') . '</td></tr>';
-            }
-            echo '</tbody></table>'
-                . '<p style="color:#666;">El nombre lo puede decir cualquiera: la verificación comprueba que la IP del bot cuelga del dominio oficial de su casa (DNS inverso). '
-                . '«A petición de un usuario» es la visita más valiosa: alguien le pidió a esa IA una página tuya. '
-                . 'Los de «búsqueda» alimentan las respuestas que esa IA da sobre ti; los de «entrenamiento», sus modelos.</p>';
-        }
-
         // ---- Detalle completo: Pro ----
         echo '<h3>📊 Detalle completo ' . ($pro ? '' : '🔒 <span style="color:#666;">(Pro)</span>') . '</h3>';
         if (!$pro) {
@@ -724,7 +1011,7 @@ class VIDASEDE_Trafico
                 . 'El resumen de arriba — personas hoy y en 7 días, el reparto y los bots con veredicto — es y seguirá siendo gratis.</p>';
         } else {
             echo '<h4>Historial de 30 días</h4>'
-                . '<table class="widefat striped" style="max-width:680px;"><thead><tr><th>Día</th><th>Personas</th><th>Buenos</th><th>Sospechosos</th><th>Malos probados</th></tr></thead><tbody>';
+                . '<table class="widefat striped" style="max-width:680px;"><thead><tr><th>Día</th><th>Pág. de personas</th><th>Buenos</th><th>Sospechosos</th><th>Malos probados</th></tr></thead><tbody>';
             for ($i = 0; $i < 30; $i++) {
                 $f = gmdate('Y-m-d', time() - $i * DAY_IN_SECONDS);
                 $dd = (array) ($d['dias'][$f] ?? array());
@@ -770,6 +1057,59 @@ class VIDASEDE_Trafico
                 }
                 echo '</tbody></table>';
             }
+        }
+        echo '</div>';
+    }
+
+    /**
+     * Vista Bots de IA (0.6.5): el registro de bots de IA con sus
+     * propósitos y su verificación, y en Pro la tabla de qué leen.
+     */
+    public static function bloque_ia()
+    {
+        $v = self::datos_vistas();
+        $d = $v['d'];
+        $pro = $v['pro'];
+        echo '<div class="card" style="max-width:860px;padding:16px 20px;">'
+            . '<h2 style="margin-top:0;">🤖 Bots de IA — quién viene, a qué viene y si es de verdad</h2>';
+        // ---- Bots de IA (0.6.0) ----
+        $reg_ia = self::bots_ia();
+        $ia7 = array();
+        $prop7 = array('busqueda' => 0, 'usuario' => 0, 'entrenamiento' => 0);
+        for ($i = 0; $i < 7; $i++) {
+            $f = gmdate('Y-m-d', time() - $i * DAY_IN_SECONDS);
+            foreach ((array) ($d['dias'][$f]['ia_det'] ?? array()) as $k => $n) { $ia7[$k] = (int) ($ia7[$k] ?? 0) + (int) $n; }
+            foreach ((array) ($d['dias'][$f]['ia'] ?? array()) as $p => $n) { if (isset($prop7[$p])) { $prop7[$p] += (int) $n; } }
+        }
+        if (!$ia7) {
+            echo '<p>Todavía no ha pasado ningún bot de IA por aquí. Cuando ChatGPT, Claude o Perplexity vengan a leerte, aparecerán en esta lista: quién vino, a qué vino y si era de verdad.</p>';
+        } else {
+            $prop_txt = array('busqueda' => '🔍 Búsqueda', 'usuario' => '👤 A petición de un usuario', 'entrenamiento' => '📚 Entrenamiento');
+            $linea = array();
+            foreach ($prop_txt as $p => $txt) { if ($prop7[$p] > 0) { $linea[] = $txt . ': <strong>' . $prop7[$p] . '</strong>'; } }
+            echo '<p>' . wp_kses_post(implode(' · ', $linea)) . '</p>';
+            arsort($ia7);
+            echo '<table class="widefat striped" style="max-width:860px;"><thead><tr><th>Bot</th><th>Empresa</th><th>Viene a</th><th>Visitas</th><th>Verificación</th><th>Última vez</th></tr></thead><tbody>';
+            foreach ($ia7 as $clave_ia => $n_ia) {
+                if (!isset($reg_ia[$clave_ia])) { continue; }
+                $info_ia = $reg_ia[$clave_ia];
+                $g_ia = (array) ($d['ia'][$clave_ia] ?? array());
+                $ver_ia = self::estado_verificacion((string) ($g_ia['ip'] ?? ''), (string) $info_ia['rdns']);
+                $ver_txt = $ver_ia === 'si' ? '✅ Verificado' : ($ver_ia === 'no' ? '🎭 No verificado: posible impostor' : '—');
+                echo '<tr' . ($ver_ia === 'no' ? ' style="background:#fdf6e0;"' : '') . '><td>' . esc_html((string) $info_ia['nombre']) . '</td>'
+                    . '<td>' . esc_html((string) $info_ia['empresa']) . '</td>'
+                    . '<td>' . esc_html((string) ($prop_txt[$info_ia['proposito']] ?? $info_ia['proposito'])) . '</td>'
+                    . '<td><strong>' . esc_html((string) $n_ia) . '</strong></td>'
+                    . '<td>' . esc_html($ver_txt) . '</td>'
+                    . '<td>' . esc_html(!empty($g_ia['ultima']) ? date_i18n('Y-m-d H:i', (int) $g_ia['ultima']) : '') . '</td></tr>';
+            }
+            echo '</tbody></table>'
+                . '<p style="color:#666;">El nombre lo puede decir cualquiera: la verificación comprueba que la IP del bot cuelga del dominio oficial de su casa (DNS inverso). '
+                . '«A petición de un usuario» es la visita más valiosa: alguien le pidió a esa IA una página tuya. '
+                . 'Los de «búsqueda» alimentan las respuestas que esa IA da sobre ti; los de «entrenamiento», sus modelos.</p>';
+        }
+
+        if ($pro) {
             $ia_pag = array();
             for ($i = 0; $i < 7; $i++) {
                 $f = gmdate('Y-m-d', time() - $i * DAY_IN_SECONDS);
@@ -777,7 +1117,7 @@ class VIDASEDE_Trafico
             }
             arsort($ia_pag);
             $ia_pag = array_slice($ia_pag, 0, 10, true);
-            echo '<h4>Qué leen las IA (7 días)</h4>';
+            echo '<h3>Qué leen las IA (7 días)</h3>';
             if (!$ia_pag) {
                 echo '<p>Ningún bot de IA ha leído páginas todavía.</p>';
             } else {
