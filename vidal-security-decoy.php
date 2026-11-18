@@ -3,7 +3,7 @@
  * Plugin Name:       Vidal Security Decoy
  * Plugin URI:        https://vidalforensics.com
  * Description:       La tecnología de engaño de las grandes empresas, por primera vez en tu web pequeña, gratis. Quien insiste adivinando tu contraseña «entra» a un panel falso con datos inventados y canarios rastreables, mientras tu panel real ni se entera. Gratis con licencia FREE opcional: solo cuenta la instalación y da identidad a tu sensor en la red de Vidal.
- * Version:           0.6.0
+ * Version:           0.6.1
  * Author:            Vidal Digital Miami
  * Author URI:        https://vidaldigitalmiami.com
  * License:           GPL-2.0-or-later
@@ -17,7 +17,7 @@ if (!defined('ABSPATH')) {
     exit;
 }
 
-define('VIDASEDE_VERSION', '0.6.0');
+define('VIDASEDE_VERSION', '0.6.1');
 
 require_once __DIR__ . '/includes/vidal-contador.php';
 // El actualizador del canal propio es la UNICA pieza que el paquete de
@@ -98,6 +98,15 @@ add_action('admin_init', function () {
     }
     if (!wp_next_scheduled('vidasede_red_paquete')) {
         wp_schedule_event(time() + HOUR_IN_SECONDS, 'daily', 'vidasede_red_paquete');
+    }
+    // El envio de eventos se programa igual: la migracion 0.5.0 apagaba
+    // el cron viejo (vsd_reportar_eventos) y ningun bloque volvia a
+    // crear el nuevo fuera de la activacion, asi que un sitio que
+    // actualizaba sin reactivar se quedaba sin envio PARA SIEMPRE y
+    // su cola crecia sin salir nunca (arreglado en 0.6.1). Este guarda
+    // lo repone solo si falta, igual que el del paquete de red.
+    if (!wp_next_scheduled('vidasede_reportar_eventos')) {
+        wp_schedule_event(time() + HOUR_IN_SECONDS, 'twicedaily', 'vidasede_reportar_eventos');
     }
     // Cuarentena prioritaria (Pro): el paquete llega cada hora; el
     // free sigue a diario. Si el plan cambia, el horario se ajusta.

@@ -4,7 +4,7 @@ Tags: security, honeypot, decoy, login, deception
 Requires at least: 5.8
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 0.6.0
+Stable tag: 0.6.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -108,6 +108,9 @@ This service is provided by Vidal Digital Miami. Terms of service: https://v8.vi
 The "Open a support ticket" button in the plugin panel opens https://vidalforensics.com/decoy-support.html in your browser with the site URL, the plugin version and the form language prefilled. This happens only when you click the button; nothing is sent in the background.
 
 == Changelog ==
+
+= 0.6.1 =
+* Fix: the sensor-network report schedule could be lost forever on sites that upgraded from pre-0.5.0 builds. The 0.5.0 upgrade migration removed the old scheduled report (vsd_reportar_eventos), and nothing re-created the new one outside the activation hook — which an upgrade never runs — so on those sites the queued trap events never travelled to the Vidal central and the local queue grew without ever draining. The schedule is now self-healing: if the report event is missing, it is re-created automatically, exactly like the network quarantine schedule already was. Events already queued are kept and leave on the next run — nothing is lost.
 
 = 0.6.0 =
 * New: AI bot monitor in the traffic panel. The Decoy now names the AI crawlers that visit your site (GPTBot, OAI-SearchBot, ChatGPT-User, ClaudeBot, PerplexityBot and more), separates them by purpose — search indexing, fetched at a user's request, or training — and verifies them: anyone can claim an AI bot's name, so the panel checks the visitor IP's reverse DNS against the company's official domain and flags unverified impostors. The 7-day summary is free; Pro adds the pages each AI bot reads.
