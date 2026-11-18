@@ -3,7 +3,7 @@
  * Plugin Name:       Vidal Security Decoy
  * Plugin URI:        https://vidalforensics.com
  * Description:       La tecnología de engaño de las grandes empresas, por primera vez en tu web pequeña, gratis. Quien insiste adivinando tu contraseña «entra» a un panel falso con datos inventados y canarios rastreables, mientras tu panel real ni se entera. Gratis con licencia FREE opcional: solo cuenta la instalación y da identidad a tu sensor en la red de Vidal.
- * Version:           0.6.8
+ * Version:           0.6.9
  * Author:            Vidal Digital Miami
  * Author URI:        https://vidaldigitalmiami.com
  * License:           GPL-2.0-or-later
@@ -17,7 +17,7 @@ if (!defined('ABSPATH')) {
     exit;
 }
 
-define('VIDASEDE_VERSION', '0.6.8');
+define('VIDASEDE_VERSION', '0.6.9');
 
 require_once __DIR__ . '/includes/vidal-contador.php';
 // El actualizador del canal propio es la UNICA pieza que el paquete de
@@ -29,6 +29,7 @@ if (file_exists(__DIR__ . '/includes/class-vidasede-updater.php')) {
 require_once __DIR__ . '/includes/class-vidasede-store.php';
 require_once __DIR__ . '/includes/class-vidasede-reporter.php';
 require_once __DIR__ . '/includes/class-vidasede-red.php';
+require_once __DIR__ . '/includes/class-vidasede-parte.php';
 require_once __DIR__ . '/includes/class-vidasede-pro.php';
 require_once __DIR__ . '/includes/class-vidasede-mirage.php';
 require_once __DIR__ . '/includes/class-vidasede-trafico.php';
@@ -116,7 +117,23 @@ add_action('admin_init', function () {
         wp_unschedule_event($ts, 'vidasede_red_paquete');
         wp_schedule_event(time() + HOUR_IN_SECONDS, $quiere, 'vidasede_red_paquete');
     }
+    // El regalo de la activación (0.6.9): con licencia activa, el
+    // correo del admin se registra en la central para el parte
+    // semanal (solo llama si hay algo que sincronizar), y la primera
+    // lista de la red no espera al cron diario: se pide enseguida.
+    VIDASEDE_Parte::sincronizar();
+    $cont069 = get_option('vidal_contador_vidal-security-decoy', array());
+    $prox_red = wp_next_scheduled('vidasede_red_paquete');
+    if (is_array($cont069) && !empty($cont069['licencia'])
+        && !get_option('vidasede_red_ultima')
+        && (!$prox_red || $prox_red > time() + 10 * MINUTE_IN_SECONDS)) {
+        wp_schedule_single_event(time() + MINUTE_IN_SECONDS, 'vidasede_red_paquete');
+    }
 }, 20);
+
+// El parte semanal se re-sincroniza con el latido del contador: si el
+// correo del administrador cambia, la central lo aprende esa semana.
+add_action('vidal_contador_latido_vidal-security-decoy', array('VIDASEDE_Parte', 'sincronizar'));
 
 // Contador de instalaciones + licencia FREE (opcional, nunca bloquea).
 Vidal_Contador::registrar('vidal-security-decoy', VIDASEDE_VERSION, __FILE__, 'Vidal Security Decoy');

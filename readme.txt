@@ -4,7 +4,7 @@ Tags: security, honeypot, decoy, login, deception
 Requires at least: 5.8
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 0.6.8
+Stable tag: 0.6.9
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -19,6 +19,15 @@ Vidal Security Decoy does not block anyone. It **lies** to whoever insists on gu
 3. With the secret door disabled, valid credentials continue through normal WordPress authentication. The trap is only for guessers.
 4. Everything the attacker does inside the mirage is logged locally. Passwords they try are stored only as metadata (length and composition) — never in plain text, never hashed for reversal.
 5. A progressive slow-down (capped at 3 seconds) makes each attempt more expensive.
+
+= The activation gift =
+
+Activating the optional FREE licence used to only count your installation. Since 0.6.9 it gives you two things back, free and with no card:
+
+* **The network's flagged-IP list, applied on your site.** The signed list of IP addresses the whole Decoy network has condemned is downloaded and applied locally (stored separately from your own flags; your whitelist always wins). Your first list arrives right after activation and it renews daily.
+* **Your weekly digest by email.** Every Monday, the central service emails the site administrator a short report — «Your week in the Decoy network» — with the events your own trap reported that week and the network's current flagged-IP figures. Quiet weeks are reported as quiet weeks; nothing is invented.
+
+To send that digest, activation on 0.6.9+ also registers the administrator's email address with the central service, as declared in the panel next to the activation button and in the External services section below. That is the only use made of it.
 
 = The bait backup =
 
@@ -84,10 +93,11 @@ What it is: a plain counter of the active installations of Vidal's free plugins,
 What data is sent, and when:
 
 * Activation — only when an administrator clicks "Activate FREE Licence" in the plugin panel or the admin notice: the site URL, the plugin slug (vidal-security-decoy) and the plugin version. The service answers with an installation ID and a free licence key, which the plugin stores.
+* Weekly digest registration — only on sites running 0.6.9 or later, and only while a licence is active: right after activation, and again on the weekly heartbeat if the address changed, the plugin sends the site administrator's email address in a separate call, together with the plugin slug, the installation ID and the licence. The service stores it on the installation record and uses it for one thing only: emailing the site its weekly decoy digest ("Your week in the Decoy network", every Monday) with the events its own trap reported and the network's flagged-IP figures. The panel declares this next to the activation button before you click it.
 * Weekly heartbeat — only while a licence is active: the plugin slug, the installation ID, the licence and the current plugin version.
 * Uninstall — only if a licence was active: the plugin slug, the installation ID and the licence, so the installation stops being counted and its counter record is deleted.
 
-Nothing else is sent to this service: no email addresses, no users, no content and no visitor IP addresses.
+Apart from the digest registration described above (0.6.9+), nothing else is sent to this service: no users, no content and no visitor IP addresses.
 
 This service is provided by Vidal Digital Miami. Terms of service: https://v8.vidalbooking.com/downloads/vidal-security-decoy-terms.html — Privacy policy: https://v8.vidalbooking.com/downloads/vidal-security-decoy-privacy.html
 
@@ -109,6 +119,9 @@ This service is provided by Vidal Digital Miami. Terms of service: https://v8.vi
 The "Open a support ticket" button in the plugin panel opens https://vidalforensics.com/decoy-support.html in your browser with the site URL, the plugin version and the form language prefilled. This happens only when you click the button; nothing is sent in the background.
 
 == Changelog ==
+
+= 0.6.9 =
+* Activating the FREE licence now gives something back. (1) The network's flagged-IP list — until now downloaded once a day in the background — is fetched right after activation and its status is shown in Settings: how many marked IPs are applied on your site and when the list was last refreshed. (2) A weekly digest by email: every Monday the central service sends the site administrator "Your week in the Decoy network", built only from data the service really holds — the events your own trap reported that week and the network's current flagged-IP figures. To send it, activation also registers the administrator's email address with the central service (declared in the panel next to the activation button and in the External services section); it is stored on the installation record and used for nothing else. The Settings licence card announces the gift before you activate and shows its live status afterwards.
 
 = 0.6.8 =
 * Honest wording in the traffic statistics: the panel section is now simply called "Traffic" instead of "Real traffic", and the people filter is "People" instead of "Real customers". The figures were always a probable classification — verified people (browsers checked by the beacon), unconfirmed visitors and page views — and the labels now say exactly that, with no word claiming more certainty than the measurement has. Wording only — counting and classification are unchanged.
