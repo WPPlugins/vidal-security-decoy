@@ -250,9 +250,36 @@ class VIDASEDE_Admin
             ? 'este sitio aplica la cuarentena de la red: <strong>' . esc_html((string) VIDASEDE_Store::total_red()) . ' IP(s)</strong> condenadas por la red entera (último paquete: ' . esc_html(gmdate('Y-m-d H:i', (int) get_option('vidasede_red_ultima', 0))) . ' UTC).'
             : 'aún sin recibir el primer paquete de cuarentena (llega solo, una vez al día, mientras el reporte a la red esté activo).');
 
+        // 0.6.10: estilos SOLO del administrador; no se cargan en el frontal,
+        // el login ni el espejismo. Mantener el aspecto nativo y claro de WP.
+        echo '<style id="vidasede-admin-light">
+        .vidasede-admin {--vsd-blue:#1565a8;--vsd-ink:#19354d;--vsd-muted:#5e7183;--vsd-border:#d9e5ed;color:var(--vsd-ink);max-width:1220px}
+        .vidasede-admin h1,.vidasede-admin h2,.vidasede-admin h3,.vidasede-admin h4{color:#17344c}
+        .vidasede-admin>h1{background:#fff;border:1px solid var(--vsd-border);border-radius:14px;padding:16px 18px;margin:16px 0;box-shadow:0 3px 16px rgba(16,51,81,.035)}
+        .vidasede-admin .card{max-width:1160px!important;width:auto;box-sizing:border-box;background:#fff;border:1px solid var(--vsd-border);border-radius:14px;box-shadow:0 3px 14px rgba(16,51,81,.045);padding:22px 24px!important;margin:0 0 18px}
+        .vidasede-admin .vsd-nav{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 20px}
+        .vidasede-admin .vsd-nav .button{border:1px solid #d5e3ed;border-radius:9px;color:#235477;background:#fff;padding:5px 17px;line-height:27px;height:auto;font-weight:600;box-shadow:none}
+        .vidasede-admin .vsd-nav .button:hover,.vidasede-admin .vsd-nav .button:focus{border-color:#1984c5;background:#ecf8ff;color:#125381}
+        .vidasede-admin .vsd-nav .button-primary{background:#e3f4ff!important;border-color:#62b6e4!important;color:#075686!important;box-shadow:inset 0 -2px 0 #4aa9da!important}
+        .vidasede-admin table.widefat{border:1px solid #dce6ed;border-radius:10px;overflow:hidden;box-shadow:none;background:#fff}
+        .vidasede-admin table.widefat thead th{background:#edf5fb;color:#28475e;font-weight:700}
+        .vidasede-admin table.widefat td,.vidasede-admin table.widefat th{padding:10px 12px;vertical-align:middle;overflow-wrap:anywhere}
+        .vidasede-admin table.widefat.striped>tbody>:nth-child(odd){background:#f8fbfd}
+        .vidasede-admin .vsd-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:16px 0}
+        .vidasede-admin .vsd-metric{padding:16px;border:1px solid #dce8f1;border-radius:12px;background:#f5faff}
+        .vidasede-admin .vsd-metric strong{display:block;color:#153d60;font-size:29px;line-height:1.35}
+        .vidasede-admin .vsd-metric span{display:block;color:#526b7e;font-size:13px;font-weight:600}
+        .vidasede-admin .vsd-note{background:#f2f8fc;border-left:4px solid #54a9d9;padding:11px 15px;border-radius:0 9px 9px 0;color:#445e71}
+        .vidasede-admin .vsd-bars>div{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:10px 0!important}
+        .vidasede-admin .vsd-bars>div>span:first-child{width:235px!important}
+        .vidasede-admin .button-primary{background:#1675b5;border-color:#1675b5}
+        @media(max-width:900px){.vidasede-admin .vsd-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}
+        @media(max-width:550px){.vidasede-admin .vsd-metrics{grid-template-columns:1fr}.vidasede-admin .card{padding:15px!important}.vidasede-admin .vsd-bars>div>span:first-child{width:100%!important}}
+        </style>';
+
         // Cabecera con la marca del plugin (0.6.6): el icono oficial
         // a la izquierda del título, en las cinco vistas.
-        echo '<div class="wrap"><h1 style="display:flex;align-items:center;gap:12px;">'
+        echo '<div class="wrap vidasede-admin"><h1 style="display:flex;align-items:center;gap:12px;">'
             . '<img src="' . esc_url(plugins_url('assets/icon-256.png', dirname(__DIR__) . '/vidal-security-decoy.php')) . '" alt="" width="48" height="48" style="width:48px;height:48px;border-radius:10px;flex:none;" />'
             . 'Vidal Security Decoy</h1>';
         if (!VIDASEDE_Store::dir()) {
@@ -312,13 +339,13 @@ class VIDASEDE_Admin
             'red'     => 'Red',
             'ajustes' => 'Ajustes',
         );
-        echo '<p style="margin:0 0 16px;">';
+        echo '<nav class="vsd-nav" aria-label="Secciones de Vidal Security Decoy">';
         foreach ($vistas_nav as $clave_vista => $etiqueta_vista) {
             echo '<a class="button' . ($vista === $clave_vista ? ' button-primary' : '') . '" href="'
                 . esc_url(admin_url('admin.php?page=vidal-security-decoy&vista=' . $clave_vista)) . '">'
                 . esc_html($etiqueta_vista) . '</a> ';
         }
-        echo '</p>';
+        echo '</nav>';
 
         if ($vista === 'panel') {
             // ---- Vista Panel: estado de la trampa, eventos en cola

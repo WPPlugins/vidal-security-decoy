@@ -4,7 +4,7 @@ Tags: security, honeypot, decoy, login, deception
 Requires at least: 5.8
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 0.6.9
+Stable tag: 0.6.11
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -119,6 +119,19 @@ This service is provided by Vidal Digital Miami. Terms of service: https://v8.vi
 The "Open a support ticket" button in the plugin panel opens https://vidalforensics.com/decoy-support.html in your browser with the site URL, the plugin version and the form language prefilled. This happens only when you click the button; nothing is sent in the background.
 
 == Changelog ==
+
+= 0.6.11 =
+* Limpieza de lo ya guardado: las IPs de los rangos de Meta y Google que versiones anteriores contaron como sospechosas pasan al bot bueno de su operador (las marcadas y las herramientas no se tocan).
+* Listas organizadas: los bots se agrupan por nombre y veredicto — una fila por bot con su total y su número de IPs — y el detalle por IP se abre por grupos desplegables con tope por grupo, en vez de una lista interminable.
+
+= 0.6.10 =
+* Rediseño claro del panel WordPress: tarjetas blancas, navegación azul suave, tablas legibles y métricas adaptables a móvil.
+* Terminología más precisa: señal JavaScript del navegador en vez de persona humana verificada.
+* Aclaraciones de clasificación probable frente a evidencia de trampas.
+* Clasificador por origen: los rangos de rastreo publicados de Meta/Facebook (IPv6 2a03:2880::/32) y de Google se reconocen como bots buenos del operador aunque su user-agent no se presente, en vez de caer como sospechosos o inflar los visitantes sin confirmar. Sin consultas DNS en la visita: es comprobación de rango, no de nombre.
+* Historial honesto: los días anteriores al primer registro se muestran como «sin datos», no como cero tráfico.
+* No cambia las trampas, las licencias ni el almacenamiento.
+
 
 = 0.6.9 =
 * Activating the FREE licence now gives something back. (1) The network's flagged-IP list — until now downloaded once a day in the background — is fetched right after activation and its status is shown in Settings: how many marked IPs are applied on your site and when the list was last refreshed. (2) A weekly digest by email: every Monday the central service sends the site administrator "Your week in the Decoy network", built only from data the service really holds — the events your own trap reported that week and the network's current flagged-IP figures. To send it, activation also registers the administrator's email address with the central service (declared in the panel next to the activation button and in the External services section); it is stored on the installation record and used for nothing else. The Settings licence card announces the gift before you activate and shows its live status afterwards.
