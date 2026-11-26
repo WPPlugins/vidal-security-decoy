@@ -259,6 +259,16 @@ class VIDASEDE_Trap
             $regalo = (string) apply_filters('vidasede_regalo_codigo', '');
         }
         VIDASEDE_Store::registrar('honeytoken_backup', array('regalo' => $regalo));
+        // Una descarga del cebo es evidencia local de interaccion con la trampa.
+        // No se marca una IP en lista blanca ni una sesion legitima del administrador.
+        // Registrar la marca por separado permite auditar el recorrido completo.
+        $ip_cebo = VIDASEDE_Store::ip();
+        if ($ip_cebo !== '' && !VIDASEDE_Store::en_blanca($ip_cebo) && !is_user_logged_in()) {
+            VIDASEDE_Store::marcar($ip_cebo, 24);
+            if (VIDASEDE_Store::esta_marcada($ip_cebo)) {
+                VIDASEDE_Store::registrar('ip_marcada', array('detalle' => 'honeytoken_backup'));
+            }
+        }
         if (class_exists('VIDASEDE_Pro')) {
             VIDASEDE_Pro::quiza_alertar('honeytoken_backup');
         }

@@ -2,9 +2,9 @@
 Contributors: jmvidal2013
 Tags: security, honeypot, decoy, login, deception
 Requires at least: 5.8
-Tested up to: 7.1
+Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 0.6.11
+Stable tag: 0.6.13
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -119,6 +119,13 @@ This service is provided by Vidal Digital Miami. Terms of service: https://v8.vi
 The "Open a support ticket" button in the plugin panel opens https://vidalforensics.com/decoy-support.html in your browser with the site URL, the plugin version and the form language prefilled. This happens only when you click the button; nothing is sent in the background.
 
 == Changelog ==
+
+= 0.6.13 =
+* Los impostores ya no solo llevan la etiqueta: quien dice ser un bot conocido (Googlebot, GPTBot…) y no pasa la verificación (DNS inverso o los rangos de IP que su casa publica) queda marcado durante 24 horas, recibe un 403 y la trampa lo trata como a cualquier dirección condenada — espejismo si prueba el login y, con el Modo Escudo activo, bloqueo real. El evento «impostor» queda en el registro. Es la política por defecto y se puede cambiar en el panel.
+* Nuevo: políticas por tipo de bot en la vista «Bots de IA» — Buscadores, Bots de IA, Redes sociales, Otros e Impostores — con un selector Permitir / Observar / Bloquear para cada uno, sin tocar código. Nunca se aplican a visitantes que parecen personas.
+* La descarga del honeytoken de backup (el «regalito») marca durante 24 horas la IP que lo descarga y anota el evento ip_marcada, además del evento honeytoken_backup de siempre. Se respeta la lista blanca y las sesiones iniciadas. Flujo completo verificado de punta a punta en el banco de pruebas.
+* La tarjeta de la Rifa Decoy Pro en el panel (solo del 23 de noviembre al 26 de diciembre y solo en sitios que no son Pro): 3 licencias Pro de 6 meses sorteadas por la IA entre los números vendidos, a $1 el número; los ganadores se publican el 26 de diciembre. Se puede ocultar con su enlace «No mostrar más» y desaparece sola al terminar la rifa.
+* Probado con WordPress 7.2.
 
 = 0.6.11 =
 * Limpieza de lo ya guardado: las IPs de los rangos de Meta y Google que versiones anteriores contaron como sospechosas pasan al bot bueno de su operador (las marcadas y las herramientas no se tocan).

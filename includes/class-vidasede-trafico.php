@@ -315,6 +315,201 @@ class VIDASEDE_Trafico
     }
 
     // ---------------------------------------------------------------
+    // Impostores y políticas por categoría (0.6.13)
+    //
+    // Decir «soy Googlebot» es gratis: cualquiera escribe el
+    // user-agent que quiera. La verificación (DNS inverso contra el
+    // dominio oficial, o los rangos de IP que Google y Meta publican)
+    // separa al bot de verdad del disfrazado. Hasta la 0.6.12 el que
+    // no pasaba solo recibía la etiqueta «🎭 posible impostor» en el
+    // panel; desde la 0.6.13 la etiqueta TIENE CONSECUENCIA, según la
+    // política que el dueño elija por categoría:
+    //   permitir — se cuenta como el bot que dice ser (la etiqueta
+    //              queda registrada igual, una vez por hora e IP).
+    //   observar — se cuenta y se anota el evento, sin tocar nada.
+    //   bloquear — la respuesta a su visita es un 403; y si es un
+    //              impostor, además su IP queda MARCADA (24 h): de ahí
+    //              en adelante la trampa lo trata como a cualquier IP
+    //              condenada (espejismo al probar el login y, con el
+    //              Modo Escudo activo, bloqueo real en el login).
+    // Por defecto los impostores van a «bloquear» — la política más
+    // restrictiva que el plugin puede aplicar — y las demás
+    // categorías a «permitir», como se comportaba el plugin.
+    // ---------------------------------------------------------------
+
+    /**
+     * Rastreadores clásicos verificables: patrón en el UA => nombre,
+     * operador por rangos de IP ('' si no publica rangos) y sufijos
+     * del DNS inverso oficial. Solo figuran los que publican una
+     * forma de verificarlos; el resto no puede ser «impostor»
+     * probado, solo bot no identificado.
+     */
+    private static function reclamados_clasicos()
+    {
+        return array(
+            'googlebot'             => array('nombre' => 'Googlebot', 'operador' => 'Googlebot', 'sufijos' => array('googlebot.com', 'google.com')),
+            'google-inspectiontool' => array('nombre' => 'Google Inspection Tool', 'operador' => 'Googlebot', 'sufijos' => array('googlebot.com', 'google.com')),
+            'adsbot-google'         => array('nombre' => 'Google AdsBot', 'operador' => 'Googlebot', 'sufijos' => array('googlebot.com', 'google.com')),
+            'bingbot'               => array('nombre' => 'Bingbot', 'operador' => '', 'sufijos' => array('search.msn.com')),
+            'duckduckbot'           => array('nombre' => 'DuckDuckBot', 'operador' => '', 'sufijos' => array('duckduckgo.com')),
+            'yandex'                => array('nombre' => 'YandexBot', 'operador' => '', 'sufijos' => array('yandex.ru', 'yandex.com', 'yandex.net')),
+            'baiduspider'           => array('nombre' => 'Baiduspider', 'operador' => '', 'sufijos' => array('baidu.com')),
+            'applebot'              => array('nombre' => 'Applebot', 'operador' => '', 'sufijos' => array('apple.com')),
+            'facebookexternalhit'   => array('nombre' => 'Facebook', 'operador' => 'Facebook (Meta)', 'sufijos' => array('facebook.com')),
+            'facebookcatalog'       => array('nombre' => 'Facebook Catalog', 'operador' => 'Facebook (Meta)', 'sufijos' => array('facebook.com')),
+            'twitterbot'            => array('nombre' => 'Twitterbot', 'operador' => '', 'sufijos' => array('twitter.com')),
+            'linkedinbot'           => array('nombre' => 'LinkedInBot', 'operador' => '', 'sufijos' => array('linkedin.com')),
+            'slurp'                 => array('nombre' => 'Yahoo Slurp', 'operador' => '', 'sufijos' => array('yahoo.com')),
+            'petalbot'              => array('nombre' => 'PetalBot', 'operador' => '', 'sufijos' => array('petalsearch.com')),
+            'semrushbot'            => array('nombre' => 'SemrushBot', 'operador' => '', 'sufijos' => array('semrush.com')),
+            'ahrefsbot'             => array('nombre' => 'AhrefsBot', 'operador' => '', 'sufijos' => array('ahrefs.com')),
+        );
+    }
+
+    /**
+     * ¿El UA reclama ser un bot conocido y verificable (de IA o
+     * clásico)? Devuelve nombre/operador/sufijos, o null si no
+     * reclama ninguno o el que reclama no publica verificación.
+     */
+    public static function detectar_reclamado($ua)
+    {
+        $ia = self::detectar_ia($ua);
+        if ($ia && (string) $ia['rdns'] !== '') {
+            return array(
+                'nombre'   => (string) $ia['nombre'],
+                'operador' => ((string) $ia['empresa'] === 'Meta') ? 'Facebook (Meta)' : '',
+                'sufijos'  => array((string) $ia['rdns']),
+            );
+        }
+        $lower = strtolower(is_string($ua) ? $ua : '');
+        if ($lower === '') {
+            return null;
+        }
+        foreach (self::reclamados_clasicos() as $patron => $info) {
+            if (strpos($lower, $patron) !== false) {
+                return $info;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Veredicto de verificación de un bot reclamado: 'si' (la IP es
+     * de su casa: rango publicado o DNS inverso oficial), 'no' (dice
+     * serlo y la IP no lo respalda) o 'na' (no reclama bot
+     * verificable, o no hay IP que comprobar).
+     */
+    public static function verificacion_reclamado($ua, $ip)
+    {
+        $rec = self::detectar_reclamado($ua);
+        if (!$rec || (string) $ip === '') {
+            return 'na';
+        }
+        $operador = self::operador_por_ip($ip);
+        if ($operador !== '' && $rec['operador'] !== '' && $operador === $rec['operador']) {
+            return 'si';
+        }
+        foreach ($rec['sufijos'] as $suf) {
+            if (self::estado_verificacion($ip, $suf) === 'si') {
+                return 'si';
+            }
+        }
+        return 'no';
+    }
+
+    /** Impostor probado: reclama un bot verificable y no lo es. */
+    public static function es_impostor($ua, $ip)
+    {
+        return self::verificacion_reclamado($ua, $ip) === 'no';
+    }
+
+    /** Las cinco categorías con política propia en el panel. */
+    public static function categorias()
+    {
+        return array('buscadores', 'ia', 'sociales', 'otros', 'impostores');
+    }
+
+    /** Políticas por categoría, con los valores por defecto de la casa. */
+    public static function politicas()
+    {
+        $def = array(
+            'buscadores' => 'permitir',
+            'ia'         => 'permitir',
+            'sociales'   => 'permitir',
+            'otros'      => 'permitir',
+            'impostores' => 'bloquear',
+        );
+        $g = get_option('vidasede_politicas_bots', array());
+        if (!is_array($g)) {
+            $g = array();
+        }
+        $out = array();
+        foreach ($def as $k => $v) {
+            $val = isset($g[$k]) ? (string) $g[$k] : $v;
+            $out[$k] = in_array($val, array('permitir', 'observar', 'bloquear'), true) ? $val : $v;
+        }
+        return $out;
+    }
+
+    public static function politica($categoria)
+    {
+        $p = self::politicas();
+        return $p[$categoria] ?? 'permitir';
+    }
+
+    /**
+     * La categoría de un bot ya clasificado: impostores primero (la
+     * mentira manda sobre la familia que reclama), después redes
+     * sociales, bots de IA y buscadores; el resto de bots y
+     * herramientas cae en «otros». Las personas no tienen categoría:
+     * las políticas jamás se aplican a un visitante probable persona.
+     */
+    public static function categoria_bot($ua, $ip, $ia = null)
+    {
+        if (self::es_impostor($ua, $ip)) {
+            return 'impostores';
+        }
+        $lower = strtolower(is_string($ua) ? $ua : '');
+        foreach (array('facebookexternalhit', 'facebookcatalog', 'twitterbot', 'linkedinbot', 'whatsapp', 'telegrambot', 'meta-externalfetcher') as $p) {
+            if (strpos($lower, $p) !== false) {
+                return 'sociales';
+            }
+        }
+        if ($ia) {
+            return 'ia';
+        }
+        foreach (array('googlebot', 'google-inspectiontool', 'adsbot-google', 'bingbot', 'duckduckbot', 'yandex', 'baiduspider', 'applebot', 'slurp', 'petalbot', 'semrushbot', 'ahrefsbot', 'mj12bot', 'dotbot') as $p) {
+            if (strpos($lower, $p) !== false) {
+                return 'buscadores';
+            }
+        }
+        return 'otros';
+    }
+
+    /** El evento «impostor», como mucho una vez por hora e IP. */
+    private static function registrar_impostor($ip, $ua)
+    {
+        $k = 'vidasede_imp_' . md5($ip);
+        if (get_transient($k)) {
+            return;
+        }
+        set_transient($k, 1, HOUR_IN_SECONDS);
+        $rec = self::detectar_reclamado($ua);
+        VIDASEDE_Store::registrar('impostor', array('detalle' => $rec ? (string) $rec['nombre'] : ''));
+    }
+
+    /** El evento de «categoría observada», como mucho una vez por hora, categoría e IP. */
+    private static function registrar_observado($categoria, $ip)
+    {
+        $k = 'vidasede_obs_' . md5($categoria . '|' . $ip);
+        if (get_transient($k)) {
+            return;
+        }
+        set_transient($k, 1, HOUR_IN_SECONDS);
+        VIDASEDE_Store::registrar('bot_observado', array('detalle' => $categoria));
+    }
+
+    // ---------------------------------------------------------------
     // Conteo (template_redirect: solo frontal público)
     // ---------------------------------------------------------------
 
@@ -352,7 +547,40 @@ class VIDASEDE_Trafico
         $marcada = $ip !== '' && VIDASEDE_Store::esta_marcada($ip);
         list($clase, $nombre) = self::clasificar($ua, $marcada, $ip);
         $ia = self::detectar_ia($ua);
+        // Políticas por categoría e impostores (0.6.13): solo bots,
+        // nunca personas probables, nunca IPs de la lista blanca.
+        $bloquear = false;
+        if ($clase !== 'persona' && $ip !== '' && !VIDASEDE_Store::en_blanca($ip)) {
+            $categoria = self::categoria_bot($ua, $ip, $ia);
+            $pol = self::politica($categoria);
+            if ($categoria === 'impostores') {
+                self::registrar_impostor($ip, $ua);
+                if ($pol === 'bloquear') {
+                    if (!$marcada) {
+                        VIDASEDE_Store::marcar($ip, 24);
+                        VIDASEDE_Store::registrar('ip_marcada', array('detalle' => 'impostor'));
+                        $marcada = true;
+                    }
+                    // Ya marcada, su clase pasa a ser la de la
+                    // evidencia: malo probado, diga lo que diga el UA.
+                    $clase = 'malo';
+                    $bloquear = true;
+                }
+            } elseif ($pol === 'bloquear') {
+                $bloquear = true;
+            } elseif ($pol === 'observar') {
+                self::registrar_observado($categoria, $ip);
+            }
+        }
         self::anotar($clase, $nombre, $ip, $ruta, $ua, $ia ? (string) $ia['clave'] : '');
+        if ($bloquear) {
+            // La visita ya quedó contada; la respuesta es un 403
+            // seco, sin anunciar qué regla lo paró.
+            status_header(403);
+            header('X-Robots-Tag: noindex, nofollow, noarchive');
+            echo '403 Forbidden';
+            exit;
+        }
     }
 
     // ---------------------------------------------------------------
