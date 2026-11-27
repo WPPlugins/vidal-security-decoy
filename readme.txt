@@ -4,7 +4,7 @@ Tags: security, honeypot, decoy, login, deception
 Requires at least: 5.8
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 0.6.13
+Stable tag: 0.6.15
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -108,6 +108,7 @@ What it is: an optional, shared early-warning network among sites running Vidal 
 What data is sent, and when: only when an administrator turns on "Report to the network" under Vidal Decoy → Settings AND a free licence is active. The setting is off by default and both conditions are required.
 
 * Reports, twice a day: the site URL, the installation ID and the licence, plus the queued decoy events. Each event contains the attacking visitor's IP address, the timestamp, the event type, the username that visitor attempted, the decoy route or action involved, and password metadata (length and character classes only — never the password itself, and never data of the site's real users). Since 0.3.7 the events also include `regalo_visto`: the unique code of a bait backup copy whose HTML report was opened somewhere, together with the IP address that opened it.
+* Heartbeat (since 0.6.15): under the same two conditions, every report batch leads with a heartbeat event about the plugin itself, and an hourly scheduled run sends one even when the event queue is empty, so the service can tell a healthy, quiet site from one that stopped reporting. The heartbeat contains the number of decoy events still queued, the time of the last accepted delivery, the scheduler's status by the site's own clock, the number of consecutive failed sends, the version of the last quarantine package applied and the plugin version. It carries no visitor data.
 * Quarantine download, once a day: the plugin asks the service for the signed package, sending the site URL, the installation ID and the licence. The package is verified against an HMAC signature made with your own licence before a single IP is applied. Network marks are stored separately from local marks, and your own whitelist always wins over the network list.
 
 Clear the reporting checkbox and save to stop new reports and stop applying the network list. Event reports already sent are kept by the service for up to 90 days and then deleted, as described in the privacy policy linked above.
@@ -119,6 +120,12 @@ This service is provided by Vidal Digital Miami. Terms of service: https://v8.vi
 The "Open a support ticket" button in the plugin panel opens https://vidalforensics.com/decoy-support.html in your browser with the site URL, the plugin version and the form language prefilled. This happens only when you click the button; nothing is sent in the background.
 
 == Changelog ==
+
+= 0.6.15 =
+* Nuevo latido del sensor: cada envío a la central lleva al frente un evento «latido» con el estado del propio plugin — eventos en cola, último envío aceptado, estado del programador según su propio reloj, errores seguidos de envío, versión del paquete de cuarentena aplicado y versión del plugin — y un nuevo cron horario lo dispara aunque la cola esté vacía, para que la central distinga un sitio sano y tranquilo de un sitio que dejó de reportar. El latido solo existe si «Reportar a la red» está activo y hay licencia FREE: sin consentimiento no hay latido, igual que no hay eventos. No lleva datos de visitantes.
+
+= 0.6.14 =
+* Nuevo botón «Exportar resumen» en el panel, en la sección Soporte y disponible con cualquier plan: descarga un archivo .txt de diagnóstico con las versiones del plugin, de WordPress y de PHP, el plan, si la licencia del contador existe (su valor nunca viaja en el archivo), el estado del reporte a la red, los eventos en cola, el lote en vuelo, el próximo envío programado, las IPs marcadas, el Modo Escudo, la puerta secreta y los últimos 30 eventos de la trampa — listo para enviar a soporte y diagnosticar sin entrar al sitio.
 
 = 0.6.13 =
 * Los impostores ya no solo llevan la etiqueta: quien dice ser un bot conocido (Googlebot, GPTBot…) y no pasa la verificación (DNS inverso o los rangos de IP que su casa publica) queda marcado durante 24 horas, recibe un 403 y la trampa lo trata como a cualquier dirección condenada — espejismo si prueba el login y, con el Modo Escudo activo, bloqueo real. El evento «impostor» queda en el registro. Es la política por defecto y se puede cambiar en el panel.

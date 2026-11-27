@@ -90,6 +90,10 @@ class VIDASEDE_Red
         $n = VIDASEDE_Store::sincronizar_red($d['ips'], $tope);
         update_option('vidasede_red_total', $n, false);
         update_option('vidasede_red_ultima', time(), false);
+        // La «version» del paquete aplicado es su sello «generado»:
+        // se guarda para que el latido (0.6.15) pueda decir que
+        // cuarentena lleva puesta el sensor, sin inventar numeracion.
+        update_option('vidasede_red_generado', (string) $d['generado'], false);
         return $n;
     }
 }

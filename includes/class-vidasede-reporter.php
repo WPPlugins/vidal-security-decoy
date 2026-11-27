@@ -22,6 +22,11 @@
  *    el MISMO identificador, y la central puede descartar el duplicado
  *    por (sitio, lote) en vez de contarlo dos veces. Sin perdida: un
  *    evento solo sale de la cola cuando su lote consta aceptado.
+ *  - Desde 0.6.15 cada envio lleva al frente un evento «latido» con
+ *    el estado del sensor (cola, ultimo envio aceptado, programador,
+ *    errores, version de cuarentena), y un cron horario lo dispara
+ *    aunque la cola este vacia: el silencio de un sitio sano tiene
+ *    que poder distinguirse del silencio de un sitio muerto.
  */
 
 if (!defined('ABSPATH')) {
@@ -67,6 +72,80 @@ class VIDASEDE_Reporter
         return is_array($cola) ? count($cola) : 0;
     }
 
+    /**
+     * El latido (0.6.15): un evento «latido» que describe el estado
+     * del propio sensor — cola real, ultimo envio aceptado, estado
+     * del programador segun su propio reloj, errores seguidos de
+     * envio, version del paquete de cuarentena aplicado y version
+     * del plugin. No lleva datos de visitantes: es el sensor hablando
+     * de si mismo para que la central pueda medir su silencio.
+     *
+     * Solo se construye dentro de enviar(), es decir, SOLO si
+     * «Reportar a la red» esta activo y hay licencia: sin
+     * consentimiento no hay latido, igual que no hay eventos.
+     * last_delivery solo conoce envios aceptados desde la 0.6.15
+     * (antes no se registraba: hasta el primer envio bueno viaja
+     * null, que es la verdad, no un cero disfrazado).
+     */
+    private static function construir_latido($pendientes_trampa, array $cont)
+    {
+        $ultimo_ok = (int) get_option('vidasede_ultimo_envio_ok', 0);
+        $prox = wp_next_scheduled('vidasede_reportar_eventos');
+        if ($prox === false) {
+            $programador = 'sin_programar';
+        } elseif ((int) $prox < time()) {
+            $programador = 'vencido';
+        } else {
+            $programador = 'al_dia';
+        }
+        $generado = get_option('vidasede_red_generado', '');
+        return array(
+            'id'                 => wp_generate_uuid4(),
+            'ts'                 => time(),
+            'tipo'               => 'latido',
+            'site_id'            => (string) ($cont['id'] ?? ''),
+            'platform'           => 'wordpress',
+            'version'            => VIDASEDE_VERSION,
+            'timestamp_utc'      => gmdate('Y-m-d\TH:i:s\Z'),
+            'queue_pending'      => (int) $pendientes_trampa,
+            'last_delivery'      => $ultimo_ok ? gmdate('Y-m-d\TH:i:s\Z', $ultimo_ok) : null,
+            'scheduler_status'   => $programador,
+            'proximo_envio_utc'  => $prox ? gmdate('Y-m-d\TH:i:s\Z', (int) $prox) : null,
+            'report_errors'      => (int) get_option('vidasede_errores_envio', 0),
+            'quarantine_version' => (is_string($generado) && $generado !== '') ? $generado : null,
+            'reporting_enabled'  => true,
+        );
+    }
+
+    /**
+     * Sustituye el latido anterior aun no enviado por uno fresco y lo
+     * pone al frente de la cola: viaja con el proximo lote sea cual
+     * sea su contenido, y si la cola esta vacia viaja solo. Solo se
+     * toca la cola de latidos: los eventos de la trampa jamas se
+     * pierden aqui (se cuentan, no se mueven).
+     */
+    private static function refrescar_latido(array $cont)
+    {
+        VIDASEDE_Store::transaccion('cola', function ($dir) use ($cont) {
+            $f = self::fichero($dir);
+            $cola = VIDASEDE_Store::leer_json($f);
+            $cola = is_array($cola) ? $cola : array();
+            $trampa = array();
+            foreach ($cola as $ev) {
+                if (!is_array($ev) || ($ev['tipo'] ?? '') !== 'latido') {
+                    $trampa[] = $ev;
+                }
+            }
+            $latido = self::construir_latido(count($trampa), $cont);
+            // El tope de la cola manda, pero el latido no puede ser
+            // la victima del corte: se recorta la trampa a 499 y el
+            // latido entra al frente (total <= TOPE_COLA).
+            $trampa = array_slice($trampa, -(self::TOPE_COLA - 1));
+            array_unshift($trampa, $latido);
+            VIDASEDE_Store::escribir_json($f, $trampa);
+        });
+    }
+
     /** Identificador determinista del lote: mismo contenido, mismo id (reenvios incluidos). */
     private static function lote_id(array $lote)
     {
@@ -86,6 +165,12 @@ class VIDASEDE_Reporter
         if (!(int) get_option('vidasede_reportar', 1)) { return; }
         $cont = get_option('vidal_contador_vidal-security-decoy', array());
         if (!is_array($cont) || empty($cont['id']) || empty($cont['licencia'])) { return; }
+
+        // Latido fresco al frente de la cola (0.6.15): cada envio —
+        // el de dos veces al dia o el horario del cron «vidasede_latido» —
+        // lleva el estado actual del sensor, y con la cola vacia el
+        // latido viaja solo. Sin consentimiento no se llega hasta aqui.
+        self::refrescar_latido($cont);
 
         // Fase 1 — preparar bajo bloqueo.
         $lote = null;
@@ -129,6 +214,15 @@ class VIDASEDE_Reporter
             $vuelo = get_option('vidasede_lote_en_vuelo', null);
             if (!is_array($vuelo) || ($vuelo['id'] ?? '') !== $lote_id) {
                 return; // La marca ya no es de este lote: no tocar nada.
+            }
+            // El resultado del envio queda registrado (0.6.15): el
+            // latido siguiente cuenta la verdad — cuando fue el ultimo
+            // envio aceptado y cuantos fallos seguidos lleva la racha.
+            if ($aceptado) {
+                update_option('vidasede_ultimo_envio_ok', time(), false);
+                update_option('vidasede_errores_envio', 0, false);
+            } else {
+                update_option('vidasede_errores_envio', (int) get_option('vidasede_errores_envio', 0) + 1, false);
             }
             if ($aceptado) {
                 $f = self::fichero($dir);

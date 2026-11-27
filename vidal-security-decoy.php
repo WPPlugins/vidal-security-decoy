@@ -3,7 +3,7 @@
  * Plugin Name:       Vidal Security Decoy
  * Plugin URI:        https://vidalforensics.com
  * Description:       La tecnología de engaño de las grandes empresas, por primera vez en tu web pequeña, gratis. Quien insiste adivinando tu contraseña «entra» a un panel falso con datos inventados y canarios rastreables, mientras tu panel real ni se entera. Gratis con licencia FREE opcional: solo cuenta la instalación y da identidad a tu sensor en la red de Vidal.
- * Version:           0.6.13
+ * Version:           0.6.15
  * Author:            Vidal Digital Miami
  * Author URI:        https://vidaldigitalmiami.com
  * License:           GPL-2.0-or-later
@@ -17,7 +17,7 @@ if (!defined('ABSPATH')) {
     exit;
 }
 
-define('VIDASEDE_VERSION', '0.6.13');
+define('VIDASEDE_VERSION', '0.6.15');
 
 require_once __DIR__ . '/includes/vidal-contador.php';
 // El actualizador del canal propio es la UNICA pieza que el paquete de
@@ -108,6 +108,12 @@ add_action('admin_init', function () {
     // lo repone solo si falta, igual que el del paquete de red.
     if (!wp_next_scheduled('vidasede_reportar_eventos')) {
         wp_schedule_event(time() + HOUR_IN_SECONDS, 'twicedaily', 'vidasede_reportar_eventos');
+    }
+    // El latido (0.6.15) se repone con la misma guarda: un sitio que
+    // actualiza sin reactivar no debe quedarse sin latido, igual que
+    // no debe quedarse sin envio (la leccion de la 0.6.1).
+    if (!wp_next_scheduled('vidasede_latido')) {
+        wp_schedule_event(time() + HOUR_IN_SECONDS, 'hourly', 'vidasede_latido');
     }
     // Cuarentena prioritaria (Pro): el paquete llega cada hora; el
     // free sigue a diario. Si el plan cambia, el horario se ajusta.
@@ -238,6 +244,13 @@ add_filter('network_site_url', array('VIDASEDE_Door', 'filtrar_site_url'), 10, 3
 // Reportero de red.
 add_action('vidasede_reportar_eventos', array('VIDASEDE_Reporter', 'enviar'));
 
+// Latido del sensor (0.6.15): cada hora dispara el mismo envio del
+// reportero, que siempre lleva el evento «latido» al frente del lote;
+// con la cola vacia el latido viaja solo. Si «Reportar a la red»
+// esta apagado, enviar() no hace nada: sin consentimiento no hay
+// latido, igual que no hay eventos.
+add_action('vidasede_latido', array('VIDASEDE_Reporter', 'enviar'));
+
 // Cliente de la red: la cuarentena que la central devuelve (0.3.0).
 add_action('vidasede_red_paquete', array('VIDASEDE_Red', 'traer'));
 
@@ -253,6 +266,7 @@ add_action('admin_post_vidasede_guardar_ajustes', array('VIDASEDE_Admin', 'guard
 add_action('admin_post_vidasede_guardar_politicas', array('VIDASEDE_Admin', 'guardar_politicas'));
 add_action('admin_post_vidasede_marcar_ip', array('VIDASEDE_Admin', 'marcar_ip'));
 add_action('admin_post_vidasede_activar_pro', array('VIDASEDE_Admin', 'activar_pro'));
+add_action('admin_post_vidasede_exportar_resumen', array('VIDASEDE_Admin', 'exportar_resumen'));
 
 register_activation_hook(__FILE__, function () {
     VIDASEDE_Store::dir();     // crea el almacen privado protegido
@@ -260,6 +274,9 @@ register_activation_hook(__FILE__, function () {
     VIDASEDE_Store::semilla(); // nace la semilla canario de la instalacion
     if (!wp_next_scheduled('vidasede_reportar_eventos')) {
         wp_schedule_event(time() + HOUR_IN_SECONDS * 6, 'twicedaily', 'vidasede_reportar_eventos');
+    }
+    if (!wp_next_scheduled('vidasede_latido')) {
+        wp_schedule_event(time() + HOUR_IN_SECONDS, 'hourly', 'vidasede_latido');
     }
     if (!wp_next_scheduled('vidasede_red_paquete')) {
         wp_schedule_event(time() + HOUR_IN_SECONDS, 'daily', 'vidasede_red_paquete');
@@ -270,6 +287,10 @@ register_deactivation_hook(__FILE__, function () {
     $ts = wp_next_scheduled('vidasede_reportar_eventos');
     if ($ts) {
         wp_unschedule_event($ts, 'vidasede_reportar_eventos');
+    }
+    $ts = wp_next_scheduled('vidasede_latido');
+    if ($ts) {
+        wp_unschedule_event($ts, 'vidasede_latido');
     }
     $ts = wp_next_scheduled('vidasede_red_paquete');
     if ($ts) {
