@@ -4,7 +4,7 @@ Tags: security, honeypot, decoy, login, deception
 Requires at least: 5.8
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 0.6.15
+Stable tag: 0.6.16
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -101,7 +101,7 @@ Apart from the digest registration described above (0.6.9+), nothing else is sen
 
 This service is provided by Vidal Digital Miami. Terms of service: https://v8.vidalbooking.com/downloads/vidal-security-decoy-terms.html — Privacy policy: https://v8.vidalbooking.com/downloads/vidal-security-decoy-privacy.html
 
-= Vidal sensor network (/flow/senuelo/reportar and /flow/senuelo/paquete) =
+= Vidal sensor network (/flow/senuelo/reportar, /flow/senuelo/paquete and /flow/senuelo/denuncias) =
 
 What it is: an optional, shared early-warning network among sites running Vidal decoys. Sites that opt in report decoy events to the central service and, in exchange, receive a signed daily list of the IP addresses the whole network has condemned, so those IPs are diverted to the decoy before they ever knock.
 
@@ -110,6 +110,7 @@ What data is sent, and when: only when an administrator turns on "Report to the 
 * Reports, twice a day: the site URL, the installation ID and the licence, plus the queued decoy events. Each event contains the attacking visitor's IP address, the timestamp, the event type, the username that visitor attempted, the decoy route or action involved, and password metadata (length and character classes only — never the password itself, and never data of the site's real users). Since 0.3.7 the events also include `regalo_visto`: the unique code of a bait backup copy whose HTML report was opened somewhere, together with the IP address that opened it.
 * Heartbeat (since 0.6.15): under the same two conditions, every report batch leads with a heartbeat event about the plugin itself, and an hourly scheduled run sends one even when the event queue is empty, so the service can tell a healthy, quiet site from one that stopped reporting. The heartbeat contains the number of decoy events still queued, the time of the last accepted delivery, the scheduler's status by the site's own clock, the number of consecutive failed sends, the version of the last quarantine package applied and the plugin version. It carries no visitor data.
 * Quarantine download, once a day: the plugin asks the service for the signed package, sending the site URL, the installation ID and the licence. The package is verified against an HMAC signature made with your own licence before a single IP is applied. Network marks are stored separately from local marks, and your own whitelist always wins over the network list.
+* Abuse-report status, on the same daily call (since 0.6.16): the plugin also asks the service for this site's own automatic abuse-report status, sending the same three data items (site URL, installation ID and licence) and receiving, HMAC-signed with the site's licence like the quarantine package, whether automatic reporting is enabled for the site and the list of abuse reports the service has sent on its behalf (date, provider and reported IP addresses). Nothing else is sent, and the panel only displays what the signed answer contains.
 
 Clear the reporting checkbox and save to stop new reports and stop applying the network list. Event reports already sent are kept by the service for up to 90 days and then deleted, as described in the privacy policy linked above.
 
@@ -120,6 +121,10 @@ This service is provided by Vidal Digital Miami. Terms of service: https://v8.vi
 The "Open a support ticket" button in the plugin panel opens https://vidalforensics.com/decoy-support.html in your browser with the site URL, the plugin version and the form language prefilled. This happens only when you click the button; nothing is sent in the background.
 
 == Changelog ==
+
+= 0.6.16 =
+* Nuevo (Pro): denuncias de abuso automáticas visibles en el panel. La vista «Red» estrena la tarjeta «Denuncias de abuso»: si tu sitio está dado de alta en el envío automático, la central de Vidal envía la denuncia al proveedor de cada IP que cae en tu espejismo probando contraseñas — con la evidencia firmada y sin duplicados en toda la red — y aquí ves cada denuncia enviada (fecha, proveedor e IPs). Con el plan Free la tarjeta explica la función; las denuncias del Free se siguen enviando a mano desde la central.
+
 
 = 0.6.15 =
 * Nuevo latido del sensor: cada envío a la central lleva al frente un evento «latido» con el estado del propio plugin — eventos en cola, último envío aceptado, estado del programador según su propio reloj, errores seguidos de envío, versión del paquete de cuarentena aplicado y versión del plugin — y un nuevo cron horario lo dispara aunque la cola esté vacía, para que la central distinga un sitio sano y tranquilo de un sitio que dejó de reportar. El latido solo existe si «Reportar a la red» está activo y hay licencia FREE: sin consentimiento no hay latido, igual que no hay eventos. No lleva datos de visitantes.

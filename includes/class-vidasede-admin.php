@@ -733,6 +733,33 @@ class VIDASEDE_Admin
                 . '<p style="color:#666;">Las IPs que la red entera condena se aplican solas en este sitio una vez al día, mientras el reporte a la red esté activo en los ajustes. Y lo que esta trampa caza viaja a la central dos veces al día (con la licencia FREE activa y el reporte encendido), para condenarlo en todos los sitios de la red.</p>'
                 . '</div>';
 
+            // ---- Denuncias de abuso automaticas (Pro, 0.6.16) ----
+            $den = get_option('vidasede_denuncias', array());
+            $den_auto = is_array($den) && !empty($den['automatico']);
+            $den_lista = (is_array($den) && is_array($den['denuncias'] ?? null)) ? $den['denuncias'] : array();
+            $den_pro = class_exists('VIDASEDE_Pro') && VIDASEDE_Pro::es_pro();
+            echo '<div class="card" style="max-width:860px;padding:16px 20px;margin-top:16px;">'
+                . '<h2 style="margin-top:0;">Denuncias de abuso</h2>';
+            if ($den_auto) {
+                echo '<p><strong>Denuncias automáticas: ACTIVAS</strong> — cuando una IP cae en tu espejismo probando contraseñas, la central de Vidal envía la denuncia al proveedor de esa IP en tu nombre, con la evidencia firmada. Sin duplicados: cada IP se denuncia una sola vez en toda la red.</p>';
+                if (!$den_lista) {
+                    echo '<p style="color:#666;">Todavía no se ha enviado ninguna denuncia desde tu sitio.</p>';
+                } else {
+                    echo '<table class="widefat striped"><thead><tr><th>Fecha</th><th>Proveedor</th><th>IPs denunciadas</th></tr></thead><tbody>';
+                    foreach ($den_lista as $fila) {
+                        $ips_txt = implode(', ', array_map('strval', (array) ($fila['ips'] ?? array())));
+                        $fecha = !empty($fila['ts']) ? date_i18n('Y-m-d H:i', (int) strtotime((string) $fila['ts'])) : '';
+                        echo '<tr><td>' . esc_html($fecha) . '</td><td>' . esc_html((string) ($fila['proveedor'] ?? '')) . '<br><span style="color:#666;">' . esc_html((string) ($fila['contacto'] ?? '')) . '</span></td><td>' . esc_html($ips_txt) . '</td></tr>';
+                    }
+                    echo '</tbody></table>';
+                }
+            } elseif ($den_pro) {
+                echo '<p><strong>Denuncias automáticas: aún no activadas en tu sitio.</strong> Tu plan es Pro: el alta en el envío automático la hace la central de Vidal. Pídenosla y, desde ese momento, cada IP que caiga en tu espejismo con fuerza bruta sale denunciada a su proveedor sin que tengas que hacer nada.</p>';
+            } else {
+                echo '<p><strong>Denuncias automáticas: función del plan Pro.</strong> Con Pro, cuando una IP cae en tu espejismo probando contraseñas, la central de Vidal la denuncia sola a su proveedor, con la evidencia firmada y sin duplicados en toda la red. Con el plan Free, las denuncias se preparan en la central y se envían a mano.</p>';
+            }
+            echo '</div>';
+
         echo '<h2>IPs marcadas ahora mismo (' . esc_html((string) count($marcadas)) . ')</h2>';
         if (!$marcadas) {
             echo '<p>Ninguna.</p>';
