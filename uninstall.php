@@ -20,6 +20,8 @@ delete_option('vidasede_escudo');
 delete_option('vidasede_puerta_activa');
 delete_option('vidasede_puerta_slug');
 delete_option('vidasede_puerta_rescate');
+delete_option('vidasede_senuelo_activo');
+delete_option('vidasede_senuelo_ruta');
 delete_option('vidasede_red_total');
 delete_option('vidasede_red_ultima');
 delete_option('vidasede_parte_correo');

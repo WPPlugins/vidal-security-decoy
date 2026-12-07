@@ -52,7 +52,7 @@ class VIDASEDE_Reporter
             'espejismo_pagina' => 1, 'espejismo_accion' => 1,
             'honeytoken_backup' => 1, 'canario_usado' => 1,
             'honeytoken_wpconfig' => 1, 'escudo_bloqueo' => 1,
-            'regalo_visto' => 1,
+            'regalo_visto' => 1, 'login_senuelo' => 1,
         );
         if (empty($utiles[$ev['tipo'] ?? ''])) { return; }
         VIDASEDE_Store::transaccion('cola', function ($dir) use ($ev) {

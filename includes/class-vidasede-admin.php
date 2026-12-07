@@ -64,6 +64,23 @@ class VIDASEDE_Admin
                     }
                 }
             }
+            // El login señuelo independiente (0.6.17): la ruta se
+            // valida antes de guardar nada, igual que el slug de la
+            // puerta. Un error suyo manda sobre el «ok» genérico,
+            // pero no tapa el mensaje de la puerta si esta ya habló.
+            if (isset($_POST['vidasede_senuelo_present'])) {
+                $ruta = VIDASEDE_Senuelo::sanear_ruta(isset($_POST['vidasede_senuelo_ruta']) ? (string) wp_unslash($_POST['vidasede_senuelo_ruta']) : '');
+                $quiere_ls = !empty($_POST['vidasede_senuelo_activo']);
+                if ($quiere_ls && !VIDASEDE_Senuelo::ruta_valida($ruta)) {
+                    $msg = 'senuelo_error';
+                } else {
+                    update_option(VIDASEDE_Senuelo::OPT_RUTA, $ruta, false);
+                    update_option(VIDASEDE_Senuelo::OPT_ACTIVO, $quiere_ls ? 1 : 0, false);
+                    if ($quiere_ls && $msg === 'ok') {
+                        $msg = 'senuelo_ok';
+                    }
+                }
+            }
         }
         // (0.6.5) Cada mensaje aterriza en su vista: ajustes en
         // ajustes; las marcas (limpiar) en red.
@@ -187,6 +204,7 @@ class VIDASEDE_Admin
         $l[] = 'ips_marcadas: ' . count(VIDASEDE_Store::ips_marcadas());
         $l[] = 'modo_escudo: ' . ((int) get_option('vidasede_escudo', 0) ? 'activado' : 'desactivado');
         $l[] = 'puerta_secreta: ' . $puerta;
+        $l[] = 'login_senuelo: ' . ((int) get_option(VIDASEDE_Senuelo::OPT_ACTIVO, 0) ? VIDASEDE_Senuelo::ruta() : 'desactivado');
         $l[] = 'eventos_registrados: ' . VIDASEDE_Store::contar_eventos();
         $l[] = '';
         $l[] = 'EVENTOS RECIENTES (últimos 30):';
@@ -495,6 +513,12 @@ class VIDASEDE_Admin
         if (isset($_GET['vidasede']) && $_GET['vidasede'] === 'puerta_error') {
             echo '<div class="notice notice-error is-dismissible"><p><strong>Slug no válido:</strong> usa de 3 a 48 caracteres, solo minúsculas, números y guiones (sin empezar ni terminar en guion), y que no sea una ruta reservada de WordPress (wp-admin, login, admin…). La puerta no se ha activado.</p></div>';
         }
+        if (isset($_GET['vidasede']) && $_GET['vidasede'] === 'senuelo_ok') {
+            echo '<div class="notice notice-success is-dismissible"><p><strong>Login señuelo guardado y activo.</strong> La pantalla vive en la dirección de su tarjeta, aquí abajo. Recuerda: no autentica a nadie — desde el primer intento, la IP queda marcada y reportada a la red.</p></div>';
+        }
+        if (isset($_GET['vidasede']) && $_GET['vidasede'] === 'senuelo_error') {
+            echo '<div class="notice notice-error is-dismissible"><p><strong>Ruta no válida:</strong> usa de 3 a 48 caracteres, solo minúsculas, números y guiones, con o sin «.php» al final, y que no sea una ruta real de WordPress (wp-login.php, xmlrpc.php, wp-admin…) ni tu slug de la puerta secreta. El login señuelo no se ha activado.</p></div>';
+        }
         if (isset($_GET['vidasede']) && $_GET['vidasede'] === 'rescate') {
             echo '<div class="notice notice-success is-dismissible"><p>Nueva llave de rescate generada: la anterior ya no funciona. La dirección de rescate nueva está abajo.</p></div>';
         }
@@ -700,6 +724,23 @@ class VIDASEDE_Admin
         echo '</div>';
         }
 
+        // ---- El login señuelo independiente (0.6.17; vista Ajustes) ----
+        if ($vista === 'ajustes') {
+        $ls_on = VIDASEDE_Senuelo::activa();
+        echo '<div class="card" style="max-width:860px;padding:16px 20px;">'
+            . '<h2 style="margin-top:0;">🎣 Login señuelo independiente ' . ($ls_on ? '— <span style="color:#008a20;">ACTIVO</span>' : '— apagado') . '</h2>';
+        if (function_exists('is_multisite') && is_multisite()) {
+            echo '<p>Este sitio es una red multisite: el login señuelo no se activa ahí, porque la red comparte rutas. La trampa por IP sigue funcionando.</p>';
+        } elseif ($ls_on) {
+            echo '<p>Tu pantalla señuelo vive aquí, y solo quien la encuentre la ve:</p>'
+                . '<p><strong>🎣 La pantalla:</strong> <a href="' . esc_url(VIDASEDE_Senuelo::url()) . '" target="_blank" rel="noopener">' . esc_html(VIDASEDE_Senuelo::url()) . '</a></p>'
+                . '<p>Es un login normal, como el de WordPress de toda la vida — pero detrás <strong>no hay nada</strong>: no autentica contra ninguna cuenta y jamás da acceso. Todo intento falla con el error genérico. Y la regla es dura: <strong>desde el primer intento</strong>, la IP queda marcada como fuerza bruta y el intento viaja a la central, igual que los del espejismo. Al llegar a <strong>' . esc_html((string) $umbral) . ' intentos</strong> en 10 minutos (el umbral de aquí abajo), la ruta pasa a devolverle un <strong>404</strong>: para esa IP, la pantalla «no existe». Tu login real no se mueve de donde está y tus sesiones reales nunca ven esta pantalla.</p>';
+        } else {
+            echo '<p>Una segunda puerta, falsa de arriba abajo: una pantalla de login normal en una dirección que tú eliges (por defecto <code>' . esc_html(home_url('/' . VIDASEDE_Senuelo::ruta())) . '</code>), para los robots que rastrean la web buscando «login.php» y otras puertas típicas. No es el espejismo ni toca tu login real: detrás <strong>no hay nada</strong> y ningún intento puede entrar jamás. Desde el <strong>primer intento</strong>, la IP queda marcada como fuerza bruta y reportada a la red; al superar el umbral de fallos, la ruta le responde <strong>404</strong>, como si el archivo no existiera. Actívalo en los ajustes de aquí abajo y elige su ruta.</p>';
+        }
+        echo '</div>';
+        }
+
         // ---- Tráfico (0.4.5; repartido en vistas en 0.6.5) ----
         if ($vista === 'panel') {
             VIDASEDE_Trafico::bloque_titulares();
@@ -805,7 +846,15 @@ class VIDASEDE_Admin
             echo '<table class="widefat striped" style="max-width:860px;"><thead><tr><th>Hora</th><th>Tipo</th><th>IP</th><th>Detalle</th></tr></thead><tbody>';
             foreach ($ultimos as $e) {
                 $det = $e['ruta'] ?? ($e['usuario'] ?? ($e['detalle'] ?? ''));
-                if (($e['tipo'] ?? '') === 'espejismo_login') {
+                if (($e['tipo'] ?? '') === 'login_senuelo') {
+                    // El intento contra el login señuelo independiente
+                    // (0.6.17): abrir esa puerta sin permiso ya es un
+                    // ataque — la IP quedó marcada desde el primer
+                    // intento. En rojo, como la entrada al espejismo.
+                    echo '<tr style="background:#fdecec;"><td>' . esc_html(date_i18n('m-d H:i', (int) ($e['ts'] ?? 0))) . '</td>'
+                        . '<td><strong style="color:#b32d2e;">🟥 INTENTÓ EL LOGIN SEÑUELO</strong> <span style="color:#666;">(login_senuelo)</span></td>'
+                        . '<td><strong style="color:#b32d2e;">' . esc_html($e['ip'] ?? '') . '</strong></td><td>' . esc_html((string) $det) . '</td></tr>';
+                } elseif (($e['tipo'] ?? '') === 'espejismo_login') {
                     // El momento de la caza: la IP marcada «entró» al
                     // espejismo probando una contraseña. En rojo, para que
                     // el dueño lo vea de un vistazo sin leer la lista.
@@ -830,6 +879,8 @@ class VIDASEDE_Admin
             . '<tr><th>Reportar a la red</th><td><label><input type="checkbox" name="vidasede_reportar" value="1"' . checked(1, (int) get_option('vidasede_reportar', 1), false) . '> Enviar los eventos de la trampa (IP, rutas y metadatos del intento, nunca contraseñas) a la central de Vidal (requiere licencia FREE activa)</label></td></tr>'
             . '<tr><th>Puerta secreta</th><td><input type="hidden" name="vidasede_puerta_present" value="1"><label><input type="checkbox" name="vidasede_puerta_activa" value="1"' . checked(1, (int) get_option(VIDASEDE_Door::OPT_ACTIVA, 0), false) . '> Mover mi login real a una dirección secreta y dejar el login falso en wp-login.php</label></td></tr>'
             . '<tr><th>Mi slug secreto</th><td>' . esc_html(home_url('/')) . '<input type="text" name="vidasede_puerta_slug" value="' . esc_attr(VIDASEDE_Door::slug()) . '" placeholder="' . esc_attr('acceso-' . VIDASEDE_Store::codigo('puerta')) . '" size="28"> <span class="description">minúsculas, números y guiones; 3–48 caracteres. Ej.: la casa, un apodo, algo que solo tú sepas — no el nombre del sitio.</span></td></tr>'
+            . '<tr><th>Login señuelo independiente</th><td><input type="hidden" name="vidasede_senuelo_present" value="1"><label><input type="checkbox" name="vidasede_senuelo_activo" value="1"' . checked(1, (int) get_option(VIDASEDE_Senuelo::OPT_ACTIVO, 0), false) . '> Servir una pantalla de login falsa en su propia ruta (detrás no hay nada: ningún intento entra nunca)</label></td></tr>'
+            . '<tr><th>Ruta del login señuelo</th><td>' . esc_html(home_url('/')) . '<input type="text" name="vidasede_senuelo_ruta" value="' . esc_attr(VIDASEDE_Senuelo::ruta()) . '" placeholder="login.php" size="28"> <span class="description">minúsculas, números y guiones, con o sin «.php»; 3–48 caracteres. Desde el primer intento la IP queda marcada y reportada; al llegar al umbral de fallos de arriba, la ruta le devuelve un 404.</span></td></tr>'
             . '<tr><th>Alertas por correo ' . ($pro ? '' : '(Pro)') . '</th><td><label><input type="checkbox" name="vidasede_alertas" value="1"' . checked(1, (int) get_option('vidasede_alertas', 1), false) . ($pro ? '' : ' disabled') . '> Avisarme al correo cuando un canario cante o una IP caiga en la trampa (máx. 1 por tipo y hora)</label></td></tr>'
             . '<tr><th>Modo Escudo ' . ($pro ? '' : '(Pro)') . '</th><td><label><input type="checkbox" name="vidasede_escudo" value="1"' . checked(1, (int) get_option('vidasede_escudo', 0), false) . ($pro ? '' : ' disabled') . '> Bloquear DE VERDAD el acceso de las IPs marcadas (la contraseña correcta de una cuenta real siempre entra y bendice su IP)</label></td></tr></table>'
             . '<p><button type="submit" class="button button-primary">Guardar ajustes</button> '

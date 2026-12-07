@@ -4,7 +4,7 @@ Tags: security, honeypot, decoy, login, deception
 Requires at least: 5.8
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 0.6.16
+Stable tag: 0.6.17
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -107,7 +107,7 @@ What it is: an optional, shared early-warning network among sites running Vidal 
 
 What data is sent, and when: only when an administrator turns on "Report to the network" under Vidal Decoy → Settings AND a free licence is active. The setting is off by default and both conditions are required.
 
-* Reports, twice a day: the site URL, the installation ID and the licence, plus the queued decoy events. Each event contains the attacking visitor's IP address, the timestamp, the event type, the username that visitor attempted, the decoy route or action involved, and password metadata (length and character classes only — never the password itself, and never data of the site's real users). Since 0.3.7 the events also include `regalo_visto`: the unique code of a bait backup copy whose HTML report was opened somewhere, together with the IP address that opened it.
+* Reports, twice a day: the site URL, the installation ID and the licence, plus the queued decoy events. Each event contains the attacking visitor's IP address, the timestamp, the event type, the username that visitor attempted, the decoy route or action involved, and password metadata (length and character classes only — never the password itself, and never data of the site's real users). Since 0.3.7 the events also include `regalo_visto`: the unique code of a bait backup copy whose HTML report was opened somewhere, together with the IP address that opened it. Since 0.6.17 they also include `login_senuelo`: attempts against the optional independent decoy login page (a standalone fake login at a custom path, off by default), reported from the first attempt with the same fields, so the network can quarantine that IP exactly like a mirage attacker.
 * Heartbeat (since 0.6.15): under the same two conditions, every report batch leads with a heartbeat event about the plugin itself, and an hourly scheduled run sends one even when the event queue is empty, so the service can tell a healthy, quiet site from one that stopped reporting. The heartbeat contains the number of decoy events still queued, the time of the last accepted delivery, the scheduler's status by the site's own clock, the number of consecutive failed sends, the version of the last quarantine package applied and the plugin version. It carries no visitor data.
 * Quarantine download, once a day: the plugin asks the service for the signed package, sending the site URL, the installation ID and the licence. The package is verified against an HMAC signature made with your own licence before a single IP is applied. Network marks are stored separately from local marks, and your own whitelist always wins over the network list.
 * Abuse-report status, on the same daily call (since 0.6.16): the plugin also asks the service for this site's own automatic abuse-report status, sending the same three data items (site URL, installation ID and licence) and receiving, HMAC-signed with the site's licence like the quarantine package, whether automatic reporting is enabled for the site and the list of abuse reports the service has sent on its behalf (date, provider and reported IP addresses). Nothing else is sent, and the panel only displays what the signed answer contains.
@@ -121,6 +121,9 @@ This service is provided by Vidal Digital Miami. Terms of service: https://v8.vi
 The "Open a support ticket" button in the plugin panel opens https://vidalforensics.com/decoy-support.html in your browser with the site URL, the plugin version and the form language prefilled. This happens only when you click the button; nothing is sent in the background.
 
 == Changelog ==
+
+= 0.6.17 =
+* Nuevo: el login señuelo independiente. Una pantalla de login normal, estilo wp-login.php, servida en una ruta propia que eliges tú (por defecto /login.php) — no es el espejismo ni toca tu login real: detrás no hay nada, no autentica contra ninguna cuenta y ningún intento puede entrar jamás; todo envío falla con el error genérico de WordPress, sin enumeración de usuarios. Intentar abrir esa puerta sin permiso ya es un ataque: desde el PRIMER intento la IP queda marcada como fuerza bruta (24 horas, la misma marca de la trampa) y el intento viaja a la central con el nuevo tipo de evento «login_senuelo», para que la red la meta en cuarentena y sea elegible para las denuncias automáticas igual que cualquier IP del espejismo. El umbral de fallos solo manda en la escalada: al superarlo en 10 minutos, la ruta pasa a devolverle a esa IP un 404 real, como si el archivo no existiera. Interruptor y ruta en Ajustes, apagado por defecto, disponible con cualquier plan (como la puerta secreta) y desactivado en multisite.
 
 = 0.6.16 =
 * Nuevo (Pro): denuncias de abuso automáticas visibles en el panel. La vista «Red» estrena la tarjeta «Denuncias de abuso»: si tu sitio está dado de alta en el envío automático, la central de Vidal envía la denuncia al proveedor de cada IP que cae en tu espejismo probando contraseñas — con la evidencia firmada y sin duplicados en toda la red — y aquí ves cada denuncia enviada (fecha, proveedor e IPs). Con el plan Free la tarjeta explica la función; las denuncias del Free se siguen enviando a mano desde la central.

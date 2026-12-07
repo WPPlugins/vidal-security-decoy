@@ -3,7 +3,7 @@
  * Plugin Name:       Vidal Security Decoy
  * Plugin URI:        https://vidalforensics.com
  * Description:       La tecnología de engaño de las grandes empresas, por primera vez en tu web pequeña, gratis. Quien insiste adivinando tu contraseña «entra» a un panel falso con datos inventados y canarios rastreables, mientras tu panel real ni se entera. Gratis con licencia FREE opcional: solo cuenta la instalación y da identidad a tu sensor en la red de Vidal.
- * Version:           0.6.16
+ * Version:           0.6.17
  * Author:            Vidal Digital Miami
  * Author URI:        https://vidaldigitalmiami.com
  * License:           GPL-2.0-or-later
@@ -17,7 +17,7 @@ if (!defined('ABSPATH')) {
     exit;
 }
 
-define('VIDASEDE_VERSION', '0.6.16');
+define('VIDASEDE_VERSION', '0.6.17');
 
 require_once __DIR__ . '/includes/vidal-contador.php';
 // El actualizador del canal propio es la UNICA pieza que el paquete de
@@ -35,6 +35,7 @@ require_once __DIR__ . '/includes/class-vidasede-mirage.php';
 require_once __DIR__ . '/includes/class-vidasede-trafico.php';
 require_once __DIR__ . '/includes/class-vidasede-trap.php';
 require_once __DIR__ . '/includes/class-vidasede-door.php';
+require_once __DIR__ . '/includes/class-vidasede-senuelo.php';
 require_once __DIR__ . '/includes/class-vidasede-admin.php';
 
 /**
@@ -240,6 +241,12 @@ add_action('init', array('VIDASEDE_Door', 'gancho_init'), 1);
 add_filter('login_url', array('VIDASEDE_Door', 'filtrar_login_url'), 10, 3);
 add_filter('site_url', array('VIDASEDE_Door', 'filtrar_site_url'), 10, 4);
 add_filter('network_site_url', array('VIDASEDE_Door', 'filtrar_site_url'), 10, 3);
+
+// El login señuelo independiente (0.6.17): una pantalla de login
+// normal en una ruta propia (por defecto /login.php), sin nada
+// detrás. Apagado por defecto; desde el primer intento la IP queda
+// marcada y reportada, y al superar el umbral la ruta le da un 404.
+add_action('init', array('VIDASEDE_Senuelo', 'gancho_init'), 1);
 
 // Reportero de red.
 add_action('vidasede_reportar_eventos', array('VIDASEDE_Reporter', 'enviar'));
