@@ -726,6 +726,12 @@ class VIDASEDE_Store
 
     public static function en_blanca($ip)
     {
+        // La lista blanca manual del dueño (0.6.18) es permanente y
+        // manda sobre todo: se comprueba primero, antes que la
+        // bendición automática de 24 horas.
+        if (self::en_blanca_manual($ip)) {
+            return true;
+        }
         $m = self::leer_marcas();
         $fecha = isset($m['blanca'][$ip]) ? (int) $m['blanca'][$ip] : 0;
         return $fecha > time() - 24 * HOUR_IN_SECONDS;
@@ -738,6 +744,112 @@ class VIDASEDE_Store
             $m['blanca'][$ip] = time();
             unset($m['ips'][$ip]);
         });
+    }
+
+    // ---------------------------------------------------------------
+    // Lista blanca manual (0.6.18) — IPs exactas y rangos CIDR que
+    // el dueño escribe en Ajustes. Es PERMANENTE (no caduca, a
+    // diferencia de la bendición automática de 24 h, que sigue en
+    // paralelo) y manda sobre todo lo demás: marcas, cuarentena de
+    // red y cada módulo que consulta en_blanca() — trampa, escudo,
+    // tráfico, honeytoken y el Login 404 la respetan sin tocarlos,
+    // porque todos pasan por esa única comprobación central.
+    // Vive en una opción de WordPress (no en el almacén cifrado)
+    // porque es un ajuste del dueño, no evidencia.
+    // ---------------------------------------------------------------
+
+    const OPT_LISTA_BLANCA = 'vidasede_lista_blanca';
+
+    private static $lista_manual = null;
+
+    /** Las entradas guardadas: IPs exactas y rangos CIDR, ya validadas y normalizadas. */
+    public static function lista_blanca_manual()
+    {
+        if (self::$lista_manual === null) {
+            $v = get_option(self::OPT_LISTA_BLANCA, array());
+            self::$lista_manual = is_array($v)
+                ? array_values(array_filter(array_map('strval', $v), function ($e) { return $e !== ''; }))
+                : array();
+        }
+        return self::$lista_manual;
+    }
+
+    /**
+     * Valida UNA línea de la lista manual: devuelve la entrada tal
+     * cual se guardará (la IP validada, o «red/prefijo») o '' si la
+     * línea no es ni una IP ni un CIDR válido. Lo usa el guardado de
+     * Ajustes: lo que aquí no pasa, no se guarda. La comparación al
+     * consultar es siempre sobre los bytes de la dirección
+     * (inet_pton), así que la forma de escribirla — mayúsculas en un
+     * IPv6, o una red con bits de host — no cambia el resultado.
+     */
+    public static function sanear_entrada_blanca($linea)
+    {
+        $linea = trim((string) $linea);
+        if ($linea === '') {
+            return '';
+        }
+        if (strpos($linea, '/') === false) {
+            return self::ip_valida($linea);
+        }
+        $partes = explode('/', $linea, 2);
+        $ip = self::ip_valida(trim($partes[0]));
+        $prefijo_txt = trim($partes[1]);
+        if ($ip === '' || !preg_match('/^\d{1,3}$/', $prefijo_txt)) {
+            return '';
+        }
+        $bin = @inet_pton($ip);
+        if ($bin === false || (int) $prefijo_txt > strlen($bin) * 8) {
+            return '';
+        }
+        return $ip . '/' . (int) $prefijo_txt;
+    }
+
+    /** ¿Cae la IP dentro del rango CIDR? Solo dentro de la misma familia (v4 con v4, v6 con v6). */
+    private static function ip_en_cidr($ip, $cidr)
+    {
+        $partes = explode('/', (string) $cidr, 2);
+        if (count($partes) !== 2) {
+            return false;
+        }
+        $a = @inet_pton($ip);
+        $b = @inet_pton($partes[0]);
+        if ($a === false || $b === false || strlen($a) !== strlen($b)) {
+            return false;
+        }
+        $prefijo = (int) $partes[1];
+        $bytes = $prefijo >> 3;
+        $bits = $prefijo & 7;
+        if ($bytes > 0 && substr($a, 0, $bytes) !== substr($b, 0, $bytes)) {
+            return false;
+        }
+        if ($bits) {
+            $mascara = 0xFF << (8 - $bits);
+            return (ord($a[$bytes]) & $mascara) === (ord($b[$bytes]) & $mascara);
+        }
+        return true;
+    }
+
+    /** ¿Está la IP en la lista blanca manual del dueño? (exacta o dentro de un CIDR) */
+    public static function en_blanca_manual($ip)
+    {
+        $ip = self::ip_valida($ip);
+        $bin = $ip === '' ? false : @inet_pton($ip);
+        if ($bin === false) {
+            return false;
+        }
+        foreach (self::lista_blanca_manual() as $entrada) {
+            if (strpos($entrada, '/') === false) {
+                // Comparación por bytes: la misma IPv6 escrita de
+                // otra forma (mayúsculas, sin comprimir) también casa.
+                if (@inet_pton($entrada) === $bin) {
+                    return true;
+                }
+            } elseif (self::ip_en_cidr($ip, $entrada)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public static function anotar_fallo($ip, $ventana_seg)

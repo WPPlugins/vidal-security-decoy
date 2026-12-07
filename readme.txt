@@ -4,7 +4,7 @@ Tags: security, honeypot, decoy, login, deception
 Requires at least: 5.8
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 0.6.17
+Stable tag: 0.6.18
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -122,8 +122,12 @@ The "Open a support ticket" button in the plugin panel opens https://vidalforens
 
 == Changelog ==
 
+= 0.6.18 =
+* Nuevo: lista blanca manual. En Ajustes puedes escribir tus propias direcciones — una IP exacta o un rango CIDR (IPv4 o IPv6), una por línea — y quedan exentas para siempre: la lista es permanente (no caduca como la bendición automática de 24 horas al entrar con tu contraseña, que sigue funcionando en paralelo) y manda sobre todo lo demás, incluida la cuarentena de la red. Desde una dirección de la lista, los intentos se anotan en el registro, pero la IP no se marca, no se desvía al espejismo ni se bloquea; en el Login 404 el intento se registra sin marca y sin escalada al 404. Al guardar, cada línea se valida: las que no sean una IP ni un CIDR válido se rechazan con un aviso que las nombra, y no se guardan.
+* La función estrenada en la 0.6.17 como «login señuelo independiente» pasa a llamarse «Login 404»: el login que no lleva a nada. Solo cambia el nombre visible en el panel y en esta documentación; la función, sus ajustes y el tipo de evento «login_senuelo» son exactamente los mismos.
+
 = 0.6.17 =
-* Nuevo: el login señuelo independiente. Una pantalla de login normal, estilo wp-login.php, servida en una ruta propia que eliges tú (por defecto /login.php) — no es el espejismo ni toca tu login real: detrás no hay nada, no autentica contra ninguna cuenta y ningún intento puede entrar jamás; todo envío falla con el error genérico de WordPress, sin enumeración de usuarios. Intentar abrir esa puerta sin permiso ya es un ataque: desde el PRIMER intento la IP queda marcada como fuerza bruta (24 horas, la misma marca de la trampa) y el intento viaja a la central con el nuevo tipo de evento «login_senuelo», para que la red la meta en cuarentena y sea elegible para las denuncias automáticas igual que cualquier IP del espejismo. El umbral de fallos solo manda en la escalada: al superarlo en 10 minutos, la ruta pasa a devolverle a esa IP un 404 real, como si el archivo no existiera. Interruptor y ruta en Ajustes, apagado por defecto, disponible con cualquier plan (como la puerta secreta) y desactivado en multisite.
+* Nuevo: Login 404. Una pantalla de login normal, estilo wp-login.php, servida en una ruta propia que eliges tú (por defecto /login.php) — no es el espejismo ni toca tu login real: detrás no hay nada, no autentica contra ninguna cuenta y ningún intento puede entrar jamás; todo envío falla con el error genérico de WordPress, sin enumeración de usuarios. Intentar abrir esa puerta sin permiso ya es un ataque: desde el PRIMER intento la IP queda marcada como fuerza bruta (24 horas, la misma marca de la trampa) y el intento viaja a la central con el nuevo tipo de evento «login_senuelo», para que la red la meta en cuarentena y sea elegible para las denuncias automáticas igual que cualquier IP del espejismo. El umbral de fallos solo manda en la escalada: al superarlo en 10 minutos, la ruta pasa a devolverle a esa IP un 404 real, como si el archivo no existiera. Interruptor y ruta en Ajustes, apagado por defecto, disponible con cualquier plan (como la puerta secreta) y desactivado en multisite.
 
 = 0.6.16 =
 * Nuevo (Pro): denuncias de abuso automáticas visibles en el panel. La vista «Red» estrena la tarjeta «Denuncias de abuso»: si tu sitio está dado de alta en el envío automático, la central de Vidal envía la denuncia al proveedor de cada IP que cae en tu espejismo probando contraseñas — con la evidencia firmada y sin duplicados en toda la red — y aquí ves cada denuncia enviada (fecha, proveedor e IPs). Con el plan Free la tarjeta explica la función; las denuncias del Free se siguen enviando a mano desde la central.

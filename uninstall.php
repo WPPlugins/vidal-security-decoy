@@ -22,6 +22,8 @@ delete_option('vidasede_puerta_slug');
 delete_option('vidasede_puerta_rescate');
 delete_option('vidasede_senuelo_activo');
 delete_option('vidasede_senuelo_ruta');
+delete_option('vidasede_lista_blanca');
+delete_transient('vidasede_blanca_malas');
 delete_option('vidasede_red_total');
 delete_option('vidasede_red_ultima');
 delete_option('vidasede_parte_correo');
