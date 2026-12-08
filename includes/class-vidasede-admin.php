@@ -286,7 +286,7 @@ class VIDASEDE_Admin
             . '<h2 style="margin-top:0;">Qué hacer con cada tipo de bot</h2>'
             . '<p><strong>Permitir</strong>: pasan y se cuentan como siempre. <strong>Observar</strong>: pasan, se cuentan y queda una nota en el registro. '
             . '<strong>Bloquear</strong>: reciben un «403» y no leen la página; si es un <strong>impostor</strong>, además su dirección queda marcada durante 24 horas '
-            . 'y la trampa lo trata como a cualquier dirección condenada (espejismo si prueba el login y, con el Modo Escudo activo, bloqueo real en el login). '
+            . 'y la trampa lo trata como a cualquier dirección condenada (queda marcada si prueba el login y, con el Modo Escudo activo, bloqueada de verdad en el login). '
             . 'Los impostores vienen en <strong>Bloquear</strong> de fábrica. Estas reglas nunca se aplican a un visitante que parece una persona.</p>'
             . '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '">'
             . '<input type="hidden" name="action" value="vidasede_guardar_politicas">'
@@ -495,7 +495,7 @@ class VIDASEDE_Admin
             : 'aún sin recibir el primer paquete de cuarentena (llega solo, una vez al día, mientras el reporte a la red esté activo).');
 
         // 0.6.10: estilos SOLO del administrador; no se cargan en el frontal,
-        // el login ni el espejismo. Mantener el aspecto nativo y claro de WP.
+        // ni el login. Mantener el aspecto nativo y claro de WP.
         echo '<style id="vidasede-admin-light">
         .vidasede-admin {--vsd-blue:#1565a8;--vsd-ink:#19354d;--vsd-muted:#5e7183;--vsd-border:#d9e5ed;color:var(--vsd-ink);max-width:1220px}
         .vidasede-admin h1,.vidasede-admin h2,.vidasede-admin h3,.vidasede-admin h4{color:#17344c}
@@ -535,7 +535,7 @@ class VIDASEDE_Admin
             echo '<div class="notice notice-success is-dismissible"><p>Ajustes guardados.</p></div>';
         }
         if (isset($_GET['vidasede']) && $_GET['vidasede'] === 'limpiadas') {
-            echo '<div class="notice notice-success is-dismissible"><p>Marcas borradas: ninguna IP queda desviada al espejismo.</p></div>';
+            echo '<div class="notice notice-success is-dismissible"><p>Marcas borradas: ninguna IP queda marcada por esta lista.</p></div>';
         }
         if (isset($_GET['vidasede']) && $_GET['vidasede'] === 'puerta_ok') {
             echo '<div class="notice notice-success is-dismissible"><p><strong>Puerta secreta guardada.</strong> A partir de ahora tu login real vive en la dirección secreta de abajo; la de siempre (wp-login.php) muestra el login del señuelo. Guárdate la dirección secreta y la de rescate.</p></div>';
@@ -561,7 +561,7 @@ class VIDASEDE_Admin
             echo '<div class="notice notice-success is-dismissible"><p>Nueva llave de rescate generada: la anterior ya no funciona. La dirección de rescate nueva está abajo.</p></div>';
         }
         if (isset($_GET['vidasede']) && $_GET['vidasede'] === 'marcada') {
-            echo '<div class="notice notice-success is-dismissible"><p><strong>IP marcada:</strong> a partir de ahora esa dirección va directa al espejismo (y si tienes el Modo Escudo activo, queda bloqueada de verdad).</p></div>';
+            echo '<div class="notice notice-success is-dismissible"><p><strong>IP marcada:</strong> a partir de ahora esa dirección queda marcada (y si tienes el Modo Escudo activo, queda bloqueada de verdad en el login).</p></div>';
         }
         if (isset($_GET['vidasede']) && $_GET['vidasede'] === 'ip_invalida') {
             echo '<div class="notice notice-error is-dismissible"><p><strong>Eso no parece una IP válida.</strong> Escribe la dirección tal cual, por ejemplo 203.0.113.7.</p></div>';
@@ -621,12 +621,17 @@ class VIDASEDE_Admin
             // tráfico va en su vista y el de red en la suya).
             echo '<div class="card" style="max-width:860px;padding:16px 20px;">'
                 . '<h2 style="margin-top:0;">La trampa está activa</h2>'
-                . '<p>Cuando una IP acumula <strong>' . esc_html((string) $umbral) . ' contraseñas fallidas</strong> en 10 minutos, '
-                . 'sus siguientes intentos «entran»… a un panel falso con datos inventados. El panel de verdad nunca se mueve '
-                . 'y una contraseña <strong>correcta siempre entra al panel real</strong>: la trampa es solo para quien adivina.</p>'
-                . '<p>Todo lo que el atacante ve es mentira generada en tu servidor, con correos cebo únicos de esta '
-                . 'instalación bajo <code>' . esc_html(VIDASEDE_Store::dominio_canario()) . '</code>. Las contraseñas que prueba '
-                . 'se registran solo como datos (longitud y composición), nunca en claro. IPs de confianza (con un login '
+                . '<p>Cuando una IP acumula <strong>' . esc_html((string) $umbral) . ' contraseñas fallidas</strong> en 10 minutos '
+                . 'en tu login real, queda <strong>marcada durante 24 horas</strong>: sus intentos quedan registrados y, con el '
+                . 'Modo Escudo (Pro), el login la bloquea de verdad. Una contraseña <strong>correcta siempre entra</strong> y '
+                . 'limpia la marca: la trampa nunca atrapa al dueño.</p>'
+                . '<p>En las puertas falsas (el <strong>Login 404</strong> y, si activas la puerta secreta, el login de '
+                . '<code>/wp-login.php</code>) no hay ningún usuario real: cada intento se registra <strong>desde el primero</strong> '
+                . 'con la evidencia completa que el atacante envía — usuario y contraseña probados, cuerpo entero del formulario, '
+                . 'cabeceras, cookies y las señales de su navegador — y al insistir la ruta le devuelve un <strong>404</strong>. '
+                . 'En el login real, en cambio, las contraseñas que se prueban se registran solo como datos (longitud y '
+                . 'composición), nunca en claro. Los correos cebo de esta instalación viven bajo '
+                . '<code>' . esc_html(VIDASEDE_Store::dominio_canario()) . '</code>. IPs de confianza (con un login '
                 . 'real completado): <strong>' . esc_html((string) VIDASEDE_Store::total_blanca()) . '</strong>.</p>'
                 . '<p><strong>Eventos en cola para la red:</strong> ' . esc_html((string) VIDASEDE_Reporter::pendientes())
                 . ' <span style="color:#666;">(viajan solos a la central dos veces al día; si la central cae, esperan aquí y la trampa no depende de nadie)</span>'
@@ -753,10 +758,10 @@ class VIDASEDE_Admin
         } elseif ($puerta_on) {
             echo '<p>Tu login real ya no está donde todo el mundo lo busca. Vive aquí, y solo tú conoces esta dirección:</p>'
                 . '<p><strong>🔑 Tu puerta:</strong> <a href="' . esc_url(VIDASEDE_Door::url_puerta()) . '">' . esc_html(VIDASEDE_Door::url_puerta()) . '</a></p>'
-                . '<p>Quien vaya a la puerta de siempre (<code>/wp-login.php</code>) sin una sesión real abierta se encuentra el <strong>login falso</strong>: cualquier contraseña «entra»… al espejismo. Si ya estás dentro de WordPress, la puerta clásica sigue siendo la de verdad para ti.</p>'
+                . '<p>Quien vaya a la puerta de siempre (<code>/wp-login.php</code>) sin una sesión real abierta se encuentra el <strong>login falso</strong>: detrás no hay nada, ningún intento entra jamás, cada intento queda registrado y la IP marcada desde el primero — y al superar el umbral de fallos, esa puerta le devuelve un 404, como en el Login 404. Si ya estás dentro de WordPress, la puerta clásica sigue siendo la de verdad para ti.</p>'
                 . '<p><strong>🛟 Rescate:</strong> si pierdes la dirección secreta, esta otra abre el login real una vez identificado el navegador: <a href="' . esc_url(VIDASEDE_Door::url_rescate()) . '">' . esc_html(VIDASEDE_Door::url_rescate()) . '</a> Guárdala como oro: es una llave. Y la red de seguridad final: desactivar este plugin (o renombrar su carpeta por FTP) apaga la puerta y todo vuelve a la normalidad.</p>';
         } else {
-            echo '<p>La carpeta <code>wp-admin</code> no se puede renombrar en WordPress, pero la puerta que usan los atacantes es el <strong>login</strong>, y esa sí se mueve. Activa la puerta y elige tu slug: el login real pasa a vivir en <code>' . esc_html(home_url('/' . ($slug_guardado !== '' ? $slug_guardado : $sugerido))) . '</code> y la puerta de siempre (<code>/wp-login.php</code>) se convierte en el login falso del señuelo. Con sesión real abierta, nada cambia para ti.</p>'
+            echo '<p>La carpeta <code>wp-admin</code> no se puede renombrar en WordPress, pero la puerta que usan los atacantes es el <strong>login</strong>, y esa sí se mueve. Activa la puerta y elige tu slug: el login real pasa a vivir en <code>' . esc_html(home_url('/' . ($slug_guardado !== '' ? $slug_guardado : $sugerido))) . '</code> y la puerta de siempre (<code>/wp-login.php</code>) se convierte en un login falso sin nada detrás, con la misma doctrina del Login 404. Con sesión real abierta, nada cambia para ti.</p>'
                 . '<p><strong>🛟 Rescate:</strong> tu llave de rescate actual vive en esta dirección: <a href="' . esc_url(VIDASEDE_Door::url_rescate()) . '">' . esc_html(VIDASEDE_Door::url_rescate()) . '</a> Hoy la puerta está apagada y el login de siempre es el real, así que no la necesitas — pero si regeneras la llave, la nueva es esta.</p>';
         }
         echo '</div>';
@@ -773,9 +778,9 @@ class VIDASEDE_Admin
         } elseif ($ls_on) {
             echo '<p>Tu Login 404 vive aquí, y solo quien lo encuentre lo ve:</p>'
                 . '<p><strong>🎣 Login 404:</strong> <a href="' . esc_url(VIDASEDE_Senuelo::url()) . '" target="_blank" rel="noopener">' . esc_html(VIDASEDE_Senuelo::url()) . '</a></p>'
-                . '<p>Es un login normal, como el de WordPress de toda la vida — pero detrás <strong>no hay nada</strong>: no autentica contra ninguna cuenta y jamás da acceso. Todo intento falla con el error genérico. Y la regla es dura: <strong>desde el primer intento</strong>, la IP queda marcada como fuerza bruta y el intento viaja a la central, igual que los del espejismo. Al llegar a <strong>' . esc_html((string) $umbral) . ' intentos</strong> en 10 minutos (el umbral de aquí abajo), la ruta pasa a devolverle un <strong>404</strong>: para esa IP, la pantalla «no existe». Tu login real no se mueve de donde está y tus sesiones reales nunca ven esta pantalla.</p>';
+                . '<p>Es un login normal, como el de WordPress de toda la vida — pero detrás <strong>no hay nada</strong>: no autentica contra ninguna cuenta y jamás da acceso. Todo intento falla con el error genérico. Y la regla es dura: <strong>desde el primer intento</strong>, la IP queda marcada como fuerza bruta y el intento viaja a la central <strong>con todo lo que el atacante envió</strong>: usuario y contraseña probados tal cual, el cuerpo entero del formulario, sus cabeceras y cookies, y si su navegador ejecuta JavaScript, también su idioma y su zona horaria. Al llegar a <strong>' . esc_html((string) $umbral) . ' intentos</strong> en 10 minutos (el umbral de aquí abajo), la ruta pasa a devolverle un <strong>404</strong>: para esa IP, la pantalla «no existe». Tu login real no se mueve de donde está y tus sesiones reales nunca ven esta pantalla.</p>';
         } else {
-            echo '<p>Una segunda puerta, falsa de arriba abajo: una pantalla de login normal en una dirección que tú eliges (por defecto <code>' . esc_html(home_url('/' . VIDASEDE_Senuelo::ruta())) . '</code>), para los robots que rastrean la web buscando «login.php» y otras puertas típicas. No es el espejismo ni toca tu login real: detrás <strong>no hay nada</strong> y ningún intento puede entrar jamás. Desde el <strong>primer intento</strong>, la IP queda marcada como fuerza bruta y reportada a la red; al superar el umbral de fallos, la ruta le responde <strong>404</strong>, como si el archivo no existiera. Actívalo en los ajustes de aquí abajo y elige su ruta.</p>';
+            echo '<p>Una segunda puerta, falsa de arriba abajo: una pantalla de login normal en una dirección que tú eliges (por defecto <code>' . esc_html(home_url('/' . VIDASEDE_Senuelo::ruta())) . '</code>), para los robots que rastrean la web buscando «login.php» y otras puertas típicas. No toca tu login real: detrás <strong>no hay nada</strong> y ningún intento puede entrar jamás. Desde el <strong>primer intento</strong>, la IP queda marcada como fuerza bruta y reportada a la red; al superar el umbral de fallos, la ruta le responde <strong>404</strong>, como si el archivo no existiera. Actívalo en los ajustes de aquí abajo y elige su ruta.</p>';
         }
         echo '</div>';
         }
@@ -821,7 +826,7 @@ class VIDASEDE_Admin
             echo '<div class="card" style="max-width:860px;padding:16px 20px;margin-top:16px;">'
                 . '<h2 style="margin-top:0;">Denuncias de abuso</h2>';
             if ($den_auto) {
-                echo '<p><strong>Denuncias automáticas: ACTIVAS</strong> — cuando una IP cae en tu espejismo probando contraseñas, la central de Vidal envía la denuncia al proveedor de esa IP en tu nombre, con la evidencia firmada. Sin duplicados: cada IP se denuncia una sola vez en toda la red.</p>';
+                echo '<p><strong>Denuncias automáticas: ACTIVAS</strong> — cuando una IP cae en tus trampas probando contraseñas (Login 404, puerta clásica o login real), la central de Vidal envía la denuncia al proveedor de esa IP en tu nombre, con la evidencia firmada. Sin duplicados: cada IP se denuncia una sola vez en toda la red.</p>';
                 if (!$den_lista) {
                     echo '<p style="color:#666;">Todavía no se ha enviado ninguna denuncia desde tu sitio.</p>';
                 } else {
@@ -834,9 +839,9 @@ class VIDASEDE_Admin
                     echo '</tbody></table>';
                 }
             } elseif ($den_pro) {
-                echo '<p><strong>Denuncias automáticas: aún no activadas en tu sitio.</strong> Tu plan es Pro: el alta en el envío automático la hace la central de Vidal. Pídenosla y, desde ese momento, cada IP que caiga en tu espejismo con fuerza bruta sale denunciada a su proveedor sin que tengas que hacer nada.</p>';
+                echo '<p><strong>Denuncias automáticas: aún no activadas en tu sitio.</strong> Tu plan es Pro: el alta en el envío automático la hace la central de Vidal. Pídenosla y, desde ese momento, cada IP que caiga en tus trampas con fuerza bruta sale denunciada a su proveedor sin que tengas que hacer nada.</p>';
             } else {
-                echo '<p><strong>Denuncias automáticas: función del plan Pro.</strong> Con Pro, cuando una IP cae en tu espejismo probando contraseñas, la central de Vidal la denuncia sola a su proveedor, con la evidencia firmada y sin duplicados en toda la red. Con el plan Free, las denuncias se preparan en la central y se envían a mano.</p>';
+                echo '<p><strong>Denuncias automáticas: función del plan Pro.</strong> Con Pro, cuando una IP cae en tus trampas probando contraseñas, la central de Vidal la denuncia sola a su proveedor, con la evidencia firmada y sin duplicados en toda la red. Con el plan Free, las denuncias se preparan en la central y se envían a mano.</p>';
             }
             echo '</div>';
 
@@ -855,7 +860,7 @@ class VIDASEDE_Admin
 
         echo '<h2>Marcar una IP a mano (lista negra)</h2>'
             . '<p style="max-width:860px;">¿Ves una IP sospechosa en tus registros? Márcala aquí sin esperar a que falle contraseñas: '
-            . 'desde ese momento entra directa al espejismo, y con el Modo Escudo activo queda bloqueada de verdad. '
+            . 'desde ese momento queda marcada, y con el Modo Escudo activo queda bloqueada de verdad en el login. '
             . 'Tu propia IP nunca se marca por accidente: si entras con la contraseña correcta, quedas bendecido como siempre.</p>'
             . '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '">'
             . '<input type="hidden" name="action" value="vidasede_marcar_ip">'
@@ -869,7 +874,7 @@ class VIDASEDE_Admin
             . '<button type="submit" class="button">Marcar esta IP</button></form>';
 
         echo '<h2>Limpiar las marcas</h2>'
-            . '<p style="max-width:860px;">Borra de golpe todas las marcas locales: ninguna IP queda desviada al espejismo por esta lista. Las condenas que llegan de la cuarentena de la red se reaplican con el siguiente paquete diario.</p>'
+            . '<p style="max-width:860px;">Borra de golpe todas las marcas locales: ninguna IP queda marcada por esta lista. Las condenas que llegan de la cuarentena de la red se reaplican con el siguiente paquete diario.</p>'
             . '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '">'
             . '<input type="hidden" name="action" value="vidasede_guardar_ajustes">'
             . wp_nonce_field('vidasede_ajustes', '_wpnonce', true, false) // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- wp_nonce_field() output is generated by WordPress core and must be printed unescaped.
@@ -886,19 +891,13 @@ class VIDASEDE_Admin
             foreach ($ultimos as $e) {
                 $det = $e['ruta'] ?? ($e['usuario'] ?? ($e['detalle'] ?? ''));
                 if (($e['tipo'] ?? '') === 'login_senuelo') {
-                    // El intento contra el login señuelo independiente
-                    // (0.6.17): abrir esa puerta sin permiso ya es un
-                    // ataque — la IP quedó marcada desde el primer
-                    // intento. En rojo, como la entrada al espejismo.
+                    // El intento contra una puerta falsa (Login 404 o
+                    // la puerta clásica con la puerta secreta activa):
+                    // abrir esa puerta sin permiso ya es un ataque —
+                    // la IP quedó marcada desde el primer intento.
+                    // En rojo, para que el dueño lo vea de un vistazo.
                     echo '<tr style="background:#fdecec;"><td>' . esc_html(date_i18n('m-d H:i', (int) ($e['ts'] ?? 0))) . '</td>'
                         . '<td><strong style="color:#b32d2e;">🟥 INTENTÓ EL LOGIN 404</strong> <span style="color:#666;">(login_senuelo)</span></td>'
-                        . '<td><strong style="color:#b32d2e;">' . esc_html($e['ip'] ?? '') . '</strong></td><td>' . esc_html((string) $det) . '</td></tr>';
-                } elseif (($e['tipo'] ?? '') === 'espejismo_login') {
-                    // El momento de la caza: la IP marcada «entró» al
-                    // espejismo probando una contraseña. En rojo, para que
-                    // el dueño lo vea de un vistazo sin leer la lista.
-                    echo '<tr style="background:#fdecec;"><td>' . esc_html(date_i18n('m-d H:i', (int) ($e['ts'] ?? 0))) . '</td>'
-                        . '<td><strong style="color:#b32d2e;">🔴 ENTRÓ AL ESPEJISMO</strong> <span style="color:#666;">(espejismo_login)</span></td>'
                         . '<td><strong style="color:#b32d2e;">' . esc_html($e['ip'] ?? '') . '</strong></td><td>' . esc_html((string) $det) . '</td></tr>';
                 } else {
                     echo '<tr><td>' . esc_html(date_i18n('m-d H:i', (int) ($e['ts'] ?? 0))) . '</td><td>' . esc_html($e['tipo'] ?? '') . '</td>'
@@ -920,7 +919,7 @@ class VIDASEDE_Admin
             . '<tr><th>Mi slug secreto</th><td>' . esc_html(home_url('/')) . '<input type="text" name="vidasede_puerta_slug" value="' . esc_attr(VIDASEDE_Door::slug()) . '" placeholder="' . esc_attr('acceso-' . VIDASEDE_Store::codigo('puerta')) . '" size="28"> <span class="description">minúsculas, números y guiones; 3–48 caracteres. Ej.: la casa, un apodo, algo que solo tú sepas — no el nombre del sitio.</span></td></tr>'
             . '<tr><th>Login 404</th><td><input type="hidden" name="vidasede_senuelo_present" value="1"><label><input type="checkbox" name="vidasede_senuelo_activo" value="1"' . checked(1, (int) get_option(VIDASEDE_Senuelo::OPT_ACTIVO, 0), false) . '> Servir una pantalla de login falsa en su propia ruta (detrás no hay nada: ningún intento entra nunca)</label></td></tr>'
             . '<tr><th>Ruta del Login 404</th><td>' . esc_html(home_url('/')) . '<input type="text" name="vidasede_senuelo_ruta" value="' . esc_attr(VIDASEDE_Senuelo::ruta()) . '" placeholder="login.php" size="28"> <span class="description">minúsculas, números y guiones, con o sin «.php»; 3–48 caracteres. Desde el primer intento la IP queda marcada y reportada; al llegar al umbral de fallos de arriba, la ruta le devuelve un 404.</span></td></tr>'
-            . '<tr><th>Lista blanca manual</th><td><textarea name="vidasede_lista_blanca" rows="4" cols="40" placeholder="140.248.44.1&#10;140.248.44.0/24">' . esc_textarea(implode("\n", VIDASEDE_Store::lista_blanca_manual())) . '</textarea><br><span class="description">Una por línea: una IP exacta o un rango CIDR (IPv4 o IPv6). Es <strong>permanente</strong> y manda sobre todo — también sobre la cuarentena de la red: desde estas direcciones los intentos se anotan en el registro, pero la IP no se marca, no entra al espejismo ni se bloquea (en el Login 404, sin marca y sin escalada al 404). La bendición automática de 24 horas al entrar con tu contraseña sigue existiendo en paralelo. Las líneas que no sean una IP ni un CIDR válido se rechazan al guardar y se te avisa cuáles fueron.</span></td></tr>'
+            . '<tr><th>Lista blanca manual</th><td><textarea name="vidasede_lista_blanca" rows="4" cols="40" placeholder="140.248.44.1&#10;140.248.44.0/24">' . esc_textarea(implode("\n", VIDASEDE_Store::lista_blanca_manual())) . '</textarea><br><span class="description">Una por línea: una IP exacta o un rango CIDR (IPv4 o IPv6). Es <strong>permanente</strong> y manda sobre todo — también sobre la cuarentena de la red: desde estas direcciones los intentos se anotan en el registro, pero la IP no se marca ni se bloquea (en el Login 404, sin marca y sin escalada al 404). La bendición automática de 24 horas al entrar con tu contraseña sigue existiendo en paralelo. Las líneas que no sean una IP ni un CIDR válido se rechazan al guardar y se te avisa cuáles fueron.</span></td></tr>'
             . '<tr><th>Alertas por correo ' . ($pro ? '' : '(Pro)') . '</th><td><label><input type="checkbox" name="vidasede_alertas" value="1"' . checked(1, (int) get_option('vidasede_alertas', 1), false) . ($pro ? '' : ' disabled') . '> Avisarme al correo cuando un canario cante o una IP caiga en la trampa (máx. 1 por tipo y hora)</label></td></tr>'
             . '<tr><th>Modo Escudo ' . ($pro ? '' : '(Pro)') . '</th><td><label><input type="checkbox" name="vidasede_escudo" value="1"' . checked(1, (int) get_option('vidasede_escudo', 0), false) . ($pro ? '' : ' disabled') . '> Bloquear DE VERDAD el acceso de las IPs marcadas (la contraseña correcta de una cuenta real siempre entra y bendice su IP)</label></td></tr></table>'
             . '<p><button type="submit" class="button button-primary">Guardar ajustes</button> '
@@ -947,7 +946,7 @@ class VIDASEDE_Admin
                 . '<li><strong>Alertas en vivo</strong> por correo cuando un canario canta o una IP cae.</li>'
                 . '<li><strong>Cuarentena de la red cada hora</strong> y paquete extendido (500 IPs; el free va a diario y aplica 150).</li>'
                 . '<li><strong>Modo Escudo</strong>: bloqueo real del acceso para las IPs marcadas (activable; tu contraseña correcta siempre entra).</li>'
-                . '<li><strong>Trampa extra</strong>: el wp-config.bak falso dentro del espejismo.</li>'
+                . '<li><strong>Trampa extra</strong>: el wp-config.bak falso, con credenciales canario.</li>'
                 . '<li><strong>Exportación</strong> del registro forense con un clic y retención de evidencia x4.</li>'
                 . '</ul>'
                 . '<p><strong>$4.99/mes por sitio</strong> — y viene <strong>incluido</strong> en cualquier plan de pago de Vidal Security AI. Más información en <a href="https://vidalforensics.com/decoy.html" target="_blank" rel="noopener">vidalforensics.com/decoy.html</a>.</p>'

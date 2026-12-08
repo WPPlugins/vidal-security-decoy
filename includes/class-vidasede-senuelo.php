@@ -1,27 +1,43 @@
 <?php
 /**
- * Vidal Security Decoy — el login señuelo independiente (0.6.17).
+ * Vidal Security Decoy — el Login 404 (0.6.17; captura completa en 0.7.0).
  *
- * NO es el espejismo ni un espejo del admin real: es una pantalla de
- * login normal, estilo wp-login.php de WordPress (usuario y
- * contraseña), servida en una ruta propia que el dueño elige
- * (por defecto /login.php). Detrás no hay NADA: el formulario no
- * autentica contra ninguna cuenta real y nunca da acceso a nada;
- * no existe ruta de éxito.
+ * Es una pantalla de login normal, estilo wp-login.php de WordPress
+ * (usuario y contraseña), servida en una ruta propia que el dueño
+ * elige (por defecto /login.php). Detrás no hay NADA: el formulario
+ * no autentica contra ninguna cuenta real y nunca da acceso a nada;
+ * no existe ruta de éxito ni usuario legítimo posible en esta ruta.
  *
  * La regla de Juan: intentar abrir esa puerta sin permiso YA es un
  * ataque. Por eso:
  *  - Desde el PRIMER intento, la IP queda marcada como fuerza bruta
  *    en el almacén de marcas (la misma marca de la trampa, 24 h) y el
- *    intento viaja a la central por el mismo pipeline del espejismo
- *    (evento «login_senuelo» + evento «ip_marcada»), para que Bruno
- *    la meta en cuarentena y sea elegible para las denuncias
- *    automáticas igual que cualquier IP del espejismo.
+ *    intento viaja a la central (evento «login_senuelo» + evento
+ *    «ip_marcada»), para que Bruno la meta en cuarentena y sea
+ *    elegible para las denuncias automáticas.
  *  - El umbral de fallos (el mismo ajuste de la trampa) solo manda
  *    en la ESCALADA: al superarlo en la ventana de 10 minutos, la IP
  *    queda bloqueada en esta ruta y la ruta le devuelve un 404 real,
  *    como si el archivo no existiera. Aunque «entrara», lo único que
  *    hay es el 404.
+ *
+ * CAPTURA COMPLETA (0.7.0, orden de Juan): como detrás de esta
+ * puerta no hay ningún usuario real, todo lo capturado es dato puro
+ * del atacante. Cada intento guarda TODO lo que su propia petición
+ * trajo a este servidor: usuario y contraseña probados TAL CUAL
+ * (evidencia de listas de credenciales y de si el ataque es
+ * dirigido), el cuerpo completo del formulario, las cookies que
+ * presentó, la query string, el método y la ruta exactos, TODAS las
+ * cabeceras, la IP y el puerto de origen y su User-Agent. Y si la
+ * pantalla carga en un navegador real, una baliza mínima recoge lo
+ * que el propio navegador entrega al cargar (si ejecutó JavaScript,
+ * su idioma y su zona horaria) en el evento «login_senuelo_senal».
+ * Los intentos de una misma IP quedan enlazados en orden («seq» y
+ * «delta_s»: la cadencia también es evidencia). Los límites son los
+ * de siempre: nada sale a buscar nada a la máquina del atacante —
+ * solo se guarda lo que él mismo envió a esta puerta — y en el
+ * login REAL del sitio las contraseñas jamás se guardan (solo sus
+ * metadatos), porque allí sí hay usuarios legítimos.
  *
  * Todo envío del formulario cuenta como intento fallido con el error
  * genérico estilo WordPress, sin enumeración de usuarios: el mismo
@@ -168,6 +184,23 @@ class VIDASEDE_Senuelo
         return count($lista);
     }
 
+    /** Instante del intento anterior de esta IP en la ventana (0 si no hubo). */
+    private static function ultimo_intento_ts($ip)
+    {
+        if ($ip === '') {
+            return 0;
+        }
+        $lista = get_transient(self::clave_contador($ip));
+        if (!is_array($lista) || !$lista) {
+            return 0;
+        }
+        $lim = time() - self::VENTANA;
+        $validos = array_filter($lista, function ($t) use ($lim) {
+            return (int) $t >= $lim;
+        });
+        return $validos ? (int) max($validos) : 0;
+    }
+
     private static function tarpit($fallos_en_ventana)
     {
         if (!get_option('vidasede_tarpit', 1)) {
@@ -204,6 +237,15 @@ class VIDASEDE_Senuelo
         $ip = VIDASEDE_Store::ip();
         $en_blanca = $ip !== '' && VIDASEDE_Store::en_blanca($ip);
 
+        // La baliza del navegador (0.7.0): si la pantalla cargó en un
+        // navegador real, su propio JavaScript llama a esta misma
+        // ruta con la señal firmada y lo que el navegador entrega al
+        // cargar (idioma y zona horaria). Un robot que no ejecuta JS
+        // nunca la manda: su ausencia también es un dato.
+        if (isset($_GET['vidasede_senal'])) {
+            self::procesar_senal($ip);
+        }
+
         // Escalada ya alcanzada: para esta IP la ruta «no existe».
         if (!$en_blanca && self::intentos_en_ventana($ip) >= self::umbral()) {
             self::servir_404();
@@ -214,7 +256,7 @@ class VIDASEDE_Senuelo
 
         if ($accion === 'lostpassword' || $accion === 'retrievepassword') {
             if ($metodo === 'POST') {
-                VIDASEDE_Store::registrar('login_senuelo_olvido', array());
+                VIDASEDE_Store::registrar('login_senuelo_olvido', VIDASEDE_Store::captura_peticion());
                 self::pagina_olvido_enviado();
             }
             self::pagina_olvido();
@@ -240,10 +282,28 @@ class VIDASEDE_Senuelo
         $u = isset($_POST['log']) ? sanitize_user((string) wp_unslash($_POST['log'])) : '';
         $pw = isset($_POST['pwd']) ? (string) wp_unslash($_POST['pwd']) : '';
 
+        $previo = self::ultimo_intento_ts($ip);
         $n = $en_blanca ? self::intentos_en_ventana($ip) : self::anotar_intento($ip);
+        // Captura completa (0.7.0): detrás de esta puerta no hay
+        // ningún usuario real, así que la contraseña probada se
+        // guarda TAL CUAL — es evidencia de las listas de
+        // credenciales del atacante — junto al cuerpo entero del
+        // formulario y a la foto completa de su petición. La
+        // secuencia («seq») y la cadencia («delta_s», segundos desde
+        // su intento anterior) enlazan los intentos de la IP en
+        // orden: la cadencia también habla del atacante.
         $datos = array_merge(
-            array('usuario' => $u, 'via' => 'login_independiente', 'intento' => $n),
-            VIDASEDE_Store::pw_meta($pw, $u)
+            array(
+                'usuario' => $u,
+                'via' => 'login_independiente',
+                'intento' => $n,
+                'seq' => $n,
+                'delta_s' => $previo ? max(0, time() - $previo) : null,
+                'clave' => VIDASEDE_Store::texto_captura($pw, 200),
+            ),
+            VIDASEDE_Store::pw_meta($pw, $u),
+            VIDASEDE_Store::captura_peticion(),
+            array('post' => VIDASEDE_Store::mapa_captura(wp_unslash($_POST), 512, 30)) // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- The decoy form body is captured as attacker-supplied evidence; every value is sanitized by mapa_captura() before storage.
         );
         $escalada = !$en_blanca && $n >= self::umbral();
         if ($escalada) {
@@ -281,6 +341,52 @@ class VIDASEDE_Senuelo
         }
         set_transient($k, 1, 10 * MINUTE_IN_SECONDS);
         VIDASEDE_Store::registrar('login_senuelo_vista', array());
+    }
+
+    /**
+     * La señal del navegador (0.7.0): la pantalla del Login 404 trae
+     * una baliza mínima que, solo si el visitante ejecuta JavaScript,
+     * llama a esta misma ruta con una marca firmada con la semilla
+     * (nadie puede falsificarla sin conocerla) y lo que el propio
+     * navegador entrega al cargar: que hay JS, su idioma y su zona
+     * horaria. Se anota como mucho una vez por IP y 10 minutos, con
+     * la foto completa de esa petición. Respuesta vacía (204) y
+     * salida inmediata: para el navegador no hay nada más aquí.
+     */
+    private static function procesar_senal($ip)
+    {
+        $tok = isset($_GET['vidasede_senal']) ? sanitize_text_field(wp_unslash($_GET['vidasede_senal'])) : '';
+        if (!hash_equals(VIDASEDE_Store::codigo('senal'), $tok)) {
+            return; // No es nuestra baliza: la petición sigue su curso normal.
+        }
+        $k = 'vidasede_lss_' . md5($ip);
+        if (!get_transient($k)) {
+            set_transient($k, 1, 10 * MINUTE_IN_SECONDS);
+            VIDASEDE_Store::registrar('login_senuelo_senal', array_merge(
+                array(
+                    'js' => 1,
+                    'tz' => isset($_GET['tz']) ? VIDASEDE_Store::texto_captura(wp_unslash($_GET['tz']), 64) : '',
+                    'lang_nav' => isset($_GET['lang']) ? VIDASEDE_Store::texto_captura(wp_unslash($_GET['lang']), 64) : '',
+                ),
+                VIDASEDE_Store::captura_peticion()
+            ));
+        }
+        status_header(204);
+        exit;
+    }
+
+    /** La baliza en línea de la pantalla: sin ficheros, sin cookies, sin terceros. */
+    private static function baliza_js()
+    {
+        $cfg = wp_json_encode(array(
+            'u' => self::url(),
+            't' => VIDASEDE_Store::codigo('senal'),
+        ));
+        return '<script>(function(c){try{var tz="";try{tz=Intl.DateTimeFormat().resolvedOptions().timeZone||"";}catch(e){}'
+            . 'var q="?vidasede_senal="+encodeURIComponent(c.t)+"&tz="+encodeURIComponent(tz)'
+            . '+"&lang="+encodeURIComponent(navigator.language||"");'
+            . 'if(window.fetch){fetch(c.u+q,{method:"GET",credentials:"omit",cache:"no-store"}).catch(function(){});}'
+            . 'else{var i=new Image();i.src=c.u+q;}}catch(e){}})(' . $cfg . ');</script>';
     }
 
     // ---------------------------------------------------------------
@@ -344,7 +450,7 @@ class VIDASEDE_Senuelo
             . '</form>'
             . '<p id="nav"><a href="' . esc_url(add_query_arg('action', 'lostpassword', $url)) . '">Lost your password?</a></p>'
             . '<p id="backtoblog"><a href="' . esc_url(home_url('/')) . '">&larr; Go to ' . esc_html($nombre) . '</a></p>'
-            . '</div></body></html>';
+            . '</div>' . self::baliza_js() . '</body></html>';
     }
 
     private static function pagina_olvido()

@@ -12,7 +12,7 @@
  *  - Bot sospechoso: user-agent de herramienta (curl, Python…), vacío
  *    o imposible.
  *  - Bot malo probado: la IP está marcada por la propia trampa, o trae
- *    eventos de espejismo/regalito — el veredicto sale de la EVIDENCIA
+ *    eventos de la trampa/regalito — el veredicto sale de la EVIDENCIA
  *    del plugin, no de una adivinanza.
  *
  * Todo es local y agregado: contadores diarios por clase y un resumen
@@ -330,7 +330,7 @@ class VIDASEDE_Trafico
     //   bloquear — la respuesta a su visita es un 403; y si es un
     //              impostor, además su IP queda MARCADA (24 h): de ahí
     //              en adelante la trampa lo trata como a cualquier IP
-    //              condenada (espejismo al probar el login y, con el
+    //              condenada (marcada si prueba el login y, con el
     //              Modo Escudo activo, bloqueo real en el login).
     // Por defecto los impostores van a «bloquear» — la política más
     // restrictiva que el plugin puede aplicar — y las demás
@@ -1370,7 +1370,7 @@ class VIDASEDE_Trafico
                         . '<td>' . wp_kses_post($ip_celda) . '</td></tr>';
                 }
                 echo '</tbody></table>'
-                    . '<p style="color:#666;">«Malo probado» no es una sospecha: esa IP está marcada por la trampa o cayó en el espejismo/regalito. '
+                    . '<p style="color:#666;">«Malo probado» no es una sospecha: esa IP está marcada por la trampa o cayó en la trampa/regalito. '
                     . 'La clase sospechosa no prueba intención maliciosa; las marcas de trampa sí representan evidencia local.</p>';
             }
         }

@@ -2,8 +2,8 @@
 /**
  * Plugin Name:       Vidal Security Decoy
  * Plugin URI:        https://vidalforensics.com
- * Description:       La tecnología de engaño de las grandes empresas, por primera vez en tu web pequeña, gratis. Quien insiste adivinando tu contraseña «entra» a un panel falso con datos inventados y canarios rastreables, mientras tu panel real ni se entera. Gratis con licencia FREE opcional: solo cuenta la instalación y da identidad a tu sensor en la red de Vidal.
- * Version:           0.6.18
+ * Description:       El Login 404: una pantalla de login en una ruta tuya detrás de la que no hay nada. Cada intento queda registrado desde el primero con toda la evidencia que el atacante envía (usuario y contraseña probados, navegador, cabeceras, cookies y el cuerpo del formulario), la IP queda marcada y reportada a la red de Vidal, y al insistir la ruta le devuelve un 404. Con puerta secreta para tu login real, lista blanca manual y cuarentena de red. Gratis con licencia FREE opcional.
+ * Version:           0.7.0
  * Author:            Vidal Digital Miami
  * Author URI:        https://vidaldigitalmiami.com
  * License:           GPL-2.0-or-later
@@ -17,7 +17,7 @@ if (!defined('ABSPATH')) {
     exit;
 }
 
-define('VIDASEDE_VERSION', '0.6.18');
+define('VIDASEDE_VERSION', '0.7.0');
 
 require_once __DIR__ . '/includes/vidal-contador.php';
 // El actualizador del canal propio es la UNICA pieza que el paquete de
@@ -31,7 +31,6 @@ require_once __DIR__ . '/includes/class-vidasede-reporter.php';
 require_once __DIR__ . '/includes/class-vidasede-red.php';
 require_once __DIR__ . '/includes/class-vidasede-parte.php';
 require_once __DIR__ . '/includes/class-vidasede-pro.php';
-require_once __DIR__ . '/includes/class-vidasede-mirage.php';
 require_once __DIR__ . '/includes/class-vidasede-trafico.php';
 require_once __DIR__ . '/includes/class-vidasede-trap.php';
 require_once __DIR__ . '/includes/class-vidasede-door.php';
@@ -219,12 +218,12 @@ if (class_exists('VIDASEDE_Updater')) {
     VIDASEDE_Updater::registrar();
 }
 
-// La trampa.
+// La trampa: vigilancia de fallos en el login real, bendición de la
+// clave correcta y el honeytoken de la copia falsa. (0.7.0: el
+// espejismo desapareció; ya no se intercepta /wp-admin para nadie.)
 add_action('wp_login_failed', array('VIDASEDE_Trap', 'login_fallido'));
 add_filter('authenticate', array('VIDASEDE_Trap', 'interceptar_login'), 1, 3);
 add_action('wp_login', array('VIDASEDE_Trap', 'login_real_ok'), 10, 2);
-add_action('admin_init', array('VIDASEDE_Trap', 'interceptar_admin'), 0);
-add_action('init', array('VIDASEDE_Trap', 'interceptar_admin_temprano'), 2);
 add_action('init', array('VIDASEDE_Trap', 'honeytoken'));
 
 // Tráfico (0.4.5): conteo local y agregado de visitas del frontal.
@@ -242,10 +241,13 @@ add_filter('login_url', array('VIDASEDE_Door', 'filtrar_login_url'), 10, 3);
 add_filter('site_url', array('VIDASEDE_Door', 'filtrar_site_url'), 10, 4);
 add_filter('network_site_url', array('VIDASEDE_Door', 'filtrar_site_url'), 10, 3);
 
-// El login señuelo independiente (0.6.17): una pantalla de login
-// normal en una ruta propia (por defecto /login.php), sin nada
+// El Login 404 (0.6.17; captura completa en 0.7.0): una pantalla de
+// login normal en una ruta propia (por defecto /login.php), sin nada
 // detrás. Apagado por defecto; desde el primer intento la IP queda
-// marcada y reportada, y al superar el umbral la ruta le da un 404.
+// marcada y reportada — con todo lo que el atacante envió: usuario y
+// contraseña probados, cuerpo del formulario, cabeceras, cookies y
+// las señales de su navegador — y al superar el umbral la ruta le
+// da un 404.
 add_action('init', array('VIDASEDE_Senuelo', 'gancho_init'), 1);
 
 // Reportero de red.

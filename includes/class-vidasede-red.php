@@ -130,7 +130,7 @@ class VIDASEDE_Red
     /**
      * Estado de las denuncias de abuso automaticas de ESTE sitio
      * (funcion Pro, 0.6.14): la central las envia en nombre de los
-     * sitios dados de alta cuando una IP cae en el espejismo con
+     * sitios dados de alta cuando una IP cae en las trampas con
      * fuerza bruta; aqui solo se pide el estado firmado para
      * mostrarlo en la vista Red. Sin firma valida no se guarda nada.
      */

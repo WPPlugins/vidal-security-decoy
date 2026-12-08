@@ -523,6 +523,83 @@ class VIDASEDE_Store
         return substr(hash_hmac('sha256', $sal, self::semilla()), 0, 8);
     }
 
+    /** Correos canario de esta instalacion (unicos, rastreables). */
+    public static function correos_canario()
+    {
+        $dom = self::dominio_canario();
+        $nombres = array('marta.r', 'jorge.l', 'ana.p', 'carlos.m', 'lucia.g', 'pedro.s', 'sofia.t', 'diego.f');
+        $out = array();
+        foreach ($nombres as $n) {
+            $out[] = $n . '.' . self::codigo('mail' . $n) . '@' . $dom;
+        }
+        return $out;
+    }
+
+    // ---------------------------------------------------------------
+    // Captura de la peticion (0.7.0): la foto completa de lo que el
+    // propio visitante ENVIO a este servidor — cabeceras, cookies,
+    // query string, metodo, ruta y puerto de origen. Nada de esto
+    // sale a buscar nada a la maquina de nadie: es el sobre en el
+    // que llego su propia peticion a nuestras puertas falsas, donde
+    // no existe ningun usuario legitimo.
+    // ---------------------------------------------------------------
+
+    /** Recorta un texto de captura: sin saltos de linea y con tope. */
+    public static function texto_captura($v, $tope)
+    {
+        $v = trim(str_replace(array("\r", "\n"), ' ', (string) $v));
+        return strlen($v) > $tope ? substr($v, 0, $tope) : $v;
+    }
+
+    /** Mapa nombre => valor saneado (cabeceras, cookies o campos de un formulario). */
+    public static function mapa_captura(array $src, $tope_valor, $max)
+    {
+        $out = array();
+        foreach ($src as $k => $v) {
+            if (count($out) >= $max) {
+                break;
+            }
+            if (is_array($v) || is_object($v)) {
+                $v = wp_json_encode($v);
+            }
+            $out[self::texto_captura($k, 64)] = self::texto_captura($v, $tope_valor);
+        }
+        return $out;
+    }
+
+    /** La peticion HTTP tal como llego, en campos listos para un evento. */
+    public static function captura_peticion()
+    {
+        $cab = array();
+        foreach ($_SERVER as $k => $v) {
+            if (strpos($k, 'HTTP_') === 0 && is_scalar($v)) {
+                $cab[str_replace('_', '-', substr($k, 5))] = $v;
+            }
+        }
+        foreach (array('CONTENT_TYPE' => 'CONTENT-TYPE', 'CONTENT_LENGTH' => 'CONTENT-LENGTH') as $k => $n) {
+            if (isset($_SERVER[$k]) && is_scalar($_SERVER[$k])) {
+                $cab[$n] = $_SERVER[$k];
+            }
+        }
+        $uri = isset($_SERVER['REQUEST_URI']) ? (string) wp_unslash($_SERVER['REQUEST_URI']) : '';
+        $partes = explode('?', $uri, 2);
+        $srv = function ($k) {
+            return isset($_SERVER[$k]) ? self::texto_captura(wp_unslash($_SERVER[$k]), 512) : '';
+        };
+        return array(
+            'ua'        => $srv('HTTP_USER_AGENT'),
+            'referer'   => self::texto_captura($srv('HTTP_REFERER'), 300),
+            'idioma'    => self::texto_captura($srv('HTTP_ACCEPT_LANGUAGE'), 160),
+            'xff'       => self::texto_captura($srv('HTTP_X_FORWARDED_FOR'), 200),
+            'metodo'    => self::texto_captura($srv('REQUEST_METHOD'), 10),
+            'ruta_http' => self::texto_captura($partes[0], 300),
+            'qs'        => isset($partes[1]) ? self::texto_captura($partes[1], 512) : '',
+            'puerto'    => isset($_SERVER['REMOTE_PORT']) ? (int) $_SERVER['REMOTE_PORT'] : 0,
+            'cabeceras' => self::mapa_captura($cab, 512, 40),
+            'cookies'   => self::mapa_captura(isset($_COOKIE) && is_array($_COOKIE) ? wp_unslash($_COOKIE) : array(), 256, 20), // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Cookie values are captured as attacker-supplied evidence on decoy routes and sanitized by mapa_captura() before storage.
+        );
+    }
+
     // ---------------------------------------------------------------
     // Registro de eventos (JSONL cifrado por linea, con rotacion)
     // ---------------------------------------------------------------

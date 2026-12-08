@@ -1,6 +1,6 @@
 <?php
 /**
- * Vidal Security Decoy — la puerta secreta (0.2).
+ * Vidal Security Decoy — la puerta secreta (0.2; comportamiento 0.7.0).
  *
  * En WordPress la carpeta wp-admin no se puede renombrar (el nucleo la
  * trae cosida por dentro), pero la puerta que usan los atacantes es el
@@ -8,9 +8,22 @@
  *
  *  - El dueño elige un slug secreto (p. ej. /puerta-de-juan): ahi vive
  *    el login autentico de WordPress, con su contraseña de siempre.
+ *    Ese slug es el «enlace señuelo» del dueño: su ruta de acceso
+ *    personalizada.
  *  - /wp-login.php pasa a ser territorio del señuelo: quien llegue sin
- *    sesion real ve un login falso que acepta cualquier cosa y lo mete
- *    en el espejismo, igual que hace la trampa por IP desde la 0.1.
+ *    sesion real ve una pantalla de login sin nada detrás, con la
+ *    misma doctrina del Login 404 — ningún intento entra jamás, cada
+ *    intento queda registrado (evento «login_senuelo», vía «puerta»)
+ *    y la IP queda marcada desde el primero; al superar el umbral,
+ *    la puerta clásica le devuelve un 404. Desde la 0.7.0 ya no hay
+ *    espejismo al que desviar a nadie: detrás de la pantalla falsa
+ *    no hay ningún panel, falso o verdadero.
+ *  - DIFERENCIA con el Login 404: en la puerta clásica un usuario
+ *    legítimo despistado SÍ puede teclear su contraseña real (el
+ *    dueño que olvida su slug), así que aquí la contraseña probada
+ *    NO se guarda en claro — solo sus metadatos, como en el login
+ *    real. La captura completa en claro es solo del Login 404, donde
+ *    no existe usuario legítimo posible.
  *  - /wp-admin sin sesion responde 404 (0.2.1): la redireccion por
  *    defecto de WordPress al login enseñaria el slug secreto a
  *    cualquiera; la puerta nunca se anuncia a un extraño.
@@ -190,9 +203,6 @@ class VIDASEDE_Door
             if ($p === 'admin-ajax.php' || $p === 'admin-post.php') {
                 return 'pasar'; // endpoints publicos legitimos de temas/plugins
             }
-            if (!empty($c['cookie_senuelo'])) {
-                return 'pasar'; // la trampa sirve el espejismo en admin_init
-            }
             return '404';
         }
         return 'pasar';
@@ -214,7 +224,6 @@ class VIDASEDE_Door
             'es_admin'     => ($ruta === 'wp-admin' || strpos($ruta, 'wp-admin/') === 0),
             'pagenow'      => isset($GLOBALS['pagenow']) ? (string) $GLOBALS['pagenow'] : '',
             'sesion_real'  => is_user_logged_in(),
-            'cookie_senuelo' => VIDASEDE_Trap::cookie_senuelo_valida(),
             'rescate_ok'   => $rescate !== '' && hash_equals(self::rescate(), $rescate),
         );
     }
@@ -373,15 +382,12 @@ class VIDASEDE_Door
         $metodo = isset($_SERVER['REQUEST_METHOD']) ? sanitize_text_field(wp_unslash($_SERVER['REQUEST_METHOD'])) : 'GET';
         $accion = isset($_GET['action']) ? sanitize_key((string) wp_unslash($_GET['action'])) : '';
 
-        // Quien ya "entro" al espejismo vuelve a el directamente.
-        if ($metodo === 'GET' && $accion === '' && VIDASEDE_Trap::cookie_senuelo_valida()) {
-            wp_safe_redirect(admin_url());
-            exit;
-        }
-
         if ($accion === 'lostpassword' || $accion === 'retrievepassword') {
             if ($metodo === 'POST') {
-                VIDASEDE_Store::registrar('senuelo_olvido', array());
+                VIDASEDE_Store::registrar('login_senuelo_olvido', array_merge(
+                    array('via' => 'puerta'),
+                    VIDASEDE_Store::captura_peticion()
+                ));
                 self::pagina_olvido_enviado();
             }
             self::pagina_olvido();
@@ -393,19 +399,84 @@ class VIDASEDE_Door
         }
 
         if ($metodo === 'POST' && isset($_POST['log'])) {
-            $u = isset($_POST['log']) ? sanitize_user((string) wp_unslash($_POST['log'])) : '';
-            $pw = isset($_POST['pwd']) ? (string) wp_unslash($_POST['pwd']) : '';
-            VIDASEDE_Store::registrar('espejismo_login', array_merge(
-                array('usuario' => $u, 'via' => 'puerta'),
-                VIDASEDE_Store::pw_meta($pw, $u)
-            ));
-            VIDASEDE_Trap::emitir_cookie();
-            wp_safe_redirect(admin_url());
-            exit;
+            self::procesar_intento_puerta();
         }
 
         self::registrar_vista();
-        self::pagina_login();
+        self::pagina_login(false);
+        exit;
+    }
+
+    /** El mismo umbral de la trampa (ajuste único del dueño). */
+    private static function umbral()
+    {
+        $u = (int) get_option('vidasede_umbral', 5);
+        return max(2, min(20, $u));
+    }
+
+    /**
+     * Un intento contra el login falso de la puerta clásica (0.7.0):
+     * la misma doctrina del Login 404 — evento «login_senuelo» con
+     * vía «puerta», marca desde el primer intento y 404 al superar
+     * el umbral — con UNA diferencia deliberada: aquí la contraseña
+     * probada NO se guarda en claro (solo sus metadatos) y el cuerpo
+     * del formulario viaja sin el campo de la contraseña, porque en
+     * la puerta clásica un usuario legítimo despistado sí puede
+     * teclear su contraseña real. Nunca hay éxito posible.
+     */
+    private static function procesar_intento_puerta()
+    {
+        $ip = VIDASEDE_Store::ip();
+        $en_blanca = $ip !== '' && VIDASEDE_Store::en_blanca($ip);
+        $u = isset($_POST['log']) ? sanitize_user((string) wp_unslash($_POST['log'])) : '';
+        $pw = isset($_POST['pwd']) ? (string) wp_unslash($_POST['pwd']) : '';
+
+        $clave_contador = 'vidasede_dp_' . md5($ip);
+        $lista = get_transient($clave_contador);
+        $lista = is_array($lista) ? $lista : array();
+        $lim = time() - 600;
+        $lista = array_values(array_filter($lista, function ($t) use ($lim) {
+            return (int) $t >= $lim;
+        }));
+        $previo = $lista ? (int) max($lista) : 0;
+        if (!$en_blanca && $ip !== '') {
+            $lista[] = time();
+            set_transient($clave_contador, $lista, 600);
+        }
+        $n = count($lista);
+
+        $post = wp_unslash($_POST); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- The decoy form body is captured as evidence minus the password field; every value is sanitized by mapa_captura() before storage.
+        unset($post['pwd']);
+        $datos = array_merge(
+            array(
+                'usuario' => $u,
+                'via' => 'puerta',
+                'intento' => $n,
+                'seq' => $n,
+                'delta_s' => $previo ? max(0, time() - $previo) : null,
+            ),
+            VIDASEDE_Store::pw_meta($pw, $u),
+            VIDASEDE_Store::captura_peticion(),
+            array('post' => VIDASEDE_Store::mapa_captura(is_array($post) ? $post : array(), 512, 30))
+        );
+        $escalada = !$en_blanca && $n >= self::umbral();
+        if ($escalada) {
+            $datos['escalada'] = '404';
+        }
+        VIDASEDE_Store::registrar('login_senuelo', $datos);
+
+        if ($ip !== '' && !$en_blanca && !VIDASEDE_Store::esta_marcada($ip)) {
+            VIDASEDE_Store::marcar($ip, 24);
+            VIDASEDE_Store::registrar('ip_marcada', array('fallos' => max(1, $n), 'detalle' => 'puerta'));
+            if (class_exists('VIDASEDE_Pro')) {
+                VIDASEDE_Pro::quiza_alertar('ip_marcada');
+            }
+        }
+
+        if ($escalada) {
+            self::servir_404();
+        }
+        self::pagina_login(true);
         exit;
     }
 
@@ -417,7 +488,7 @@ class VIDASEDE_Door
             return;
         }
         set_transient($k, 1, 10 * MINUTE_IN_SECONDS);
-        VIDASEDE_Store::registrar('senuelo_vista', array());
+        VIDASEDE_Store::registrar('login_senuelo_vista', array('via' => 'puerta'));
     }
 
     private static function cabeceras()
@@ -427,7 +498,7 @@ class VIDASEDE_Door
         header('X-Robots-Tag: noindex, nofollow, noarchive');
     }
 
-    private static function pagina_login()
+    private static function pagina_login($con_error)
     {
         self::cabeceras();
         $nombre = get_bloginfo('name');
@@ -438,8 +509,14 @@ class VIDASEDE_Door
             . '<title>Log In &lsaquo; ' . esc_html($nombre) . ' &mdash; WordPress</title>'
             . '<style>' . self::css_login() . '</style></head>' // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Standalone decoy document served directly, outside any theme: there is no wp_head to enqueue into, so the fixed internal login stylesheet (a constant string with no user input) is printed inline by design.
             . '<body class="login"><div id="login">'
-            . '<h1><a href="' . esc_url($login_url) . '" tabindex="-1">' . esc_html($nombre) . '</a></h1>'
-            . '<!-- wp-backup-key: vp_live_' . esc_html(VIDASEDE_Store::codigo('backupkey')) . ' -->'
+            . '<h1><a href="' . esc_url($login_url) . '" tabindex="-1">' . esc_html($nombre) . '</a></h1>';
+        if ($con_error) {
+            // El error genérico de WordPress, el mismo para todos:
+            // sin enumeración de usuarios, diga lo que diga el intento.
+            echo '<div id="login_error"><strong>Error:</strong> The password you entered is incorrect. '
+                . '<a href="' . esc_url($login_url . '?action=lostpassword') . '">Lost your password?</a></div>';
+        }
+        echo '<!-- wp-backup-key: vp_live_' . esc_html(VIDASEDE_Store::codigo('backupkey')) . ' -->'
             . '<form name="loginform" id="loginform" action="' . esc_url($login_url) . '" method="post">'
             . '<p><label for="user_login">Username or Email Address</label>'
             . '<input type="text" name="log" id="user_login" class="input" value="" size="20" autocapitalize="off" autocomplete="username"></p>'
@@ -506,6 +583,7 @@ class VIDASEDE_Door
             . '#nav{clear:both;padding:18px 0 0;font-size:13px;text-align:center}'
             . '#backtoblog{text-align:center;font-size:13px;padding:6px 0}'
             . 'a{color:#2271b1;text-decoration:none}'
-            . '.message{background:#fff;border-left:4px solid #72aee6;padding:10px 12px;margin-bottom:16px;box-shadow:0 1px 1px rgba(0,0,0,.04)}';
+            . '.message{background:#fff;border-left:4px solid #72aee6;padding:10px 12px;margin-bottom:16px;box-shadow:0 1px 1px rgba(0,0,0,.04)}'
+            . '#login_error{background:#fff;border-left:4px solid #d63638;padding:10px 12px;margin-bottom:16px;box-shadow:0 1px 1px rgba(0,0,0,.04)}';
     }
 }

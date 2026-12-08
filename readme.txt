@@ -4,58 +4,54 @@ Tags: security, honeypot, decoy, login, deception
 Requires at least: 5.8
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 0.6.18
+Stable tag: 0.7.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
-Detect repeated login attempts and divert them to a simulated WordPress dashboard with synthetic data.
+The Login 404: a decoy login page with nothing behind it. Every attempt is recorded in full and the IP is flagged from the first try.
 
 == Description ==
 
-Vidal Security Decoy does not block anyone. It **lies** to whoever insists on guessing your password:
+Vidal Security Decoy does not block anyone by default. It **watches, records and flags** whoever insists on guessing your password — and it keeps the evidence:
 
-1. An IP that accumulates several failed logins (5 by default, in 10 minutes) gets flagged.
-2. From that moment, its next login attempts "succeed" — into a **fake wp-admin**: dashboard, posts, orders, users and settings, all invented locally, with unique canary email addresses under a subdomain of your own domain.
-3. With the secret door disabled, valid credentials continue through normal WordPress authentication. The trap is only for guessers.
-4. Everything the attacker does inside the mirage is logged locally. Passwords they try are stored only as metadata (length and composition) — never in plain text, never hashed for reversal.
-5. A progressive slow-down (capped at 3 seconds) makes each attempt more expensive.
+1. An IP that accumulates several failed logins (5 by default, in 10 minutes) at your real login gets flagged for 24 hours. A correct password always gets in and clears the flag: the trap never catches the owner. With the optional Pro Shield, flagged IPs are also blocked at the real login.
+2. The **Login 404** (optional, off by default): a normal-looking login page at a path you choose (by default `/login.php`) with **nothing behind it** — no account, no success path, and no real user who could ever belong there. From the **first** attempt the IP is flagged, and the attempt is recorded with everything the attacker himself sent to your server: the username and the password he tried (in plain text — at this door they can only be an attacker's), the full form body including any extra fields his bot adds, the cookies he presented, the query string, the exact method and path, every header, his IP and source port, and the sequence and cadence of his attempts. A tiny beacon adds, when his browser runs it, that it executed JavaScript, plus its language and time zone. Past the failure threshold (the same setting as the trap), the route answers that IP a plain **404** — for that IP, the page "does not exist".
+3. The **secret door** (optional): your real login moves to a slug only you know, and the classic `/wp-login.php` becomes a decoy door under the same rules — with one deliberate difference: there the tried password is kept as metadata only, because a legitimate user who forgot the secret slug could mistype at the classic door.
+4. A progressive slow-down (capped at 3 seconds) makes each attempt more expensive.
+5. Everything is logged locally in an encrypted evidence store. Passwords tried at your **real** login are stored only as metadata (length and composition) — never in plain text, never hashed for reversal. The plain-text capture exists only at the decoy doors, where no legitimate credential can ever be typed.
+
+Earlier versions (up to 0.6.18) also served a fake wp-admin "mirage" to flagged IPs. That is gone in 0.7.0: there is no fake panel anymore — what remains is the part that worked: flag, record with full evidence, report to the network, and (with Pro) block for real.
 
 = The activation gift =
 
 Activating the optional FREE licence used to only count your installation. Since 0.6.9 it gives you two things back, free and with no card:
 
-* **The network's flagged-IP list, applied on your site.** The signed list of IP addresses the whole Decoy network has condemned is downloaded and applied locally (stored separately from your own flags; your whitelist always wins). Your first list arrives right after activation and it renews daily.
+* **The network's flagged-IP list, applied on your site.** The signed list of IPs the whole Decoy network has condemned is downloaded and applied locally (stored separately from your own flags; your whitelist always wins). It arrives right after activation and renews daily.
 * **Your weekly digest by email.** Every Monday, the central service emails the site administrator a short report — «Your week in the Decoy network» — with the events your own trap reported that week and the network's current flagged-IP figures. Quiet weeks are reported as quiet weeks; nothing is invented.
 
-To send that digest, activation on 0.6.9+ also registers the administrator's email address with the central service, as declared in the panel next to the activation button and in the External services section below. That is the only use made of it.
+To send that digest, activation on 0.6.9+ also registers the administrator's email address with the central service, as declared in the panel and in the External services section below. That is its only use.
 
 = The bait backup =
 
-The mirage dangles one more prize: a "full site backup" download at a predictable address. Nobody legitimate has any reason to fetch it, so touching it is logged as a `honeytoken_backup` event. The backup is invented locally, like everything else in the mirage, and it carries marks:
-
-* A list of canary email addresses under a subdomain of your own domain (the same canaries the fake admin shows).
-* A free companion add-on, distributed through the author's own channel to licensed installs, extends this bait with a larger synthetic customer export (invented locally, with canary addresses under your own domain and structurally invalid account numbers — no real person's data) and an HTML report that phones home to **your own site** when opened, logging a `regalo_visto` event with the session code. The add-on is not part of this package.
+The decoy dangles one more prize: a "full site backup" download at a predictable address. Nobody legitimate has any reason to fetch it, so touching it is logged as a `honeytoken_backup` event. The backup is invented locally and carries marks: a list of canary email addresses under a subdomain of your own domain (unique to this installation, so a leaked copy names its source). A free companion add-on, distributed through the author's own channel to licensed installs, extends this bait with a larger synthetic customer export (invented locally, with canary addresses under your own domain and structurally invalid account numbers — no real person's data) and an HTML report that phones home to **your own site** when opened, logging a `regalo_visto` event with the session code. The add-on is not part of this package.
 
 Those events are recorded locally like every other decoy event. They only leave your site if you turned on the optional sensor network described below.
 
 = Traffic: how many of your visits are people? (new in 0.3.9) =
 
-The panel now answers the question owners actually ask — "how many people are visiting my website?" — by quietly classifying the public front-end page loads it counts locally:
+The panel also answers the question owners actually ask — "how many people are visiting my website?" — by classifying the public front-end page loads it counts locally:
 
 * **Likely person** — an ordinary browser with no marks against it.
-* **Good bot** — a known crawler, named: Googlebot, Bingbot, DuckDuckBot, Yandex, Baidu, Applebot, and other recognisable crawlers.
+* **Good bot** — a known crawler, named: Googlebot, Bingbot, DuckDuckBot, Yandex, Baidu, Applebot and other recognisable crawlers.
 * **Suspicious bot** — a tool or library user-agent (curl, Python, scrapers), an empty one, or one no browser would send.
-* **Proven bad bot** — the visitor's IP is flagged by the decoy itself, or has mirage / bait-backup evidence in the local log. That verdict comes from this plugin's own evidence, not from a guess.
+* **Proven bad bot** — the visitor's IP is flagged by the decoy itself, or has decoy / bait-backup evidence in the local log. That verdict comes from this plugin's own evidence, not from a guess.
 
-What exactly is counted, and where it stays:
+How the counting works:
 
-* Only public front-end page loads are counted. The admin area, logged-in users, feeds, the REST API, assets and the decoy's own pages are not counted.
-* Visits are counted at the moment WordPress serves the page, so if a full-page cache (a caching plugin or your hosting) serves a visit without running PHP, that visit is never counted: read every figure as a floor — the minimum that certainly happened — never as a complete census.
-* The counting is entirely local: daily counters per class and a per-bot summary (name, verdict, visit count, last seen, and the IP of suspicious or proven-bad bots — the same kind of attacker IP data the decoy already stores in its event log). * The aggregate lives in the same evidence store as the rest of the decoy's data: a private folder outside the public root when the server allows it, otherwise a sealed folder under uploads or wp-content. Since 0.5.0 every data file is encrypted at rest with AES-256-GCM (the key lives in a WordPress option, never in the data folder) and saved as a PHP file with a guard line, so it is protected against direct web access even on Nginx or IIS servers; files written by older versions in plain form are migrated to the encrypted form automatically on first use.
-* For visitors classified as people, no IP address or personal data is stored — only an irreversible one-way hash of IP + browser string, used to estimate how many visitors return from one day to the next. Those hashes are deleted after 48 hours.
-* Since 0.6.7 the headline counts people, not pages: each distinct visitor counts once per day, and only as a "verified" person if their browser ran the plugin's own tiny JavaScript beacon (served by the plugin itself, calling back to the same site with a signed single-use token — no cookies, no external service). Distinct visitors without the beacon are shown separately as "unconfirmed", and page views remain visible as a secondary figure.
-* This traffic data never leaves your site: it creates no decoy event and is never part of the sensor-network reports described below.
-* The headline figure is labelled as what it is: a probable classification with a margin of error, shown next to the number in the panel. A bot disguised as a browser counts as an unconfirmed person until it either runs the beacon or the trap catches it.
+* Only public front-end page loads are counted — never the admin area, logged-in users, feeds, the REST API, assets or the decoy's own pages. Visits are counted when WordPress serves the page, so a visit served entirely by a full-page cache is never counted: read every figure as a floor, never as a complete census.
+* The counting is entirely local and never leaves your site. For visitors classified as people, no IP or personal data is stored — only an irreversible one-way hash of IP + browser string, used to estimate returning visitors; those hashes are deleted after 48 hours.
+* Since 0.6.7 the headline counts people, not pages: each distinct visitor counts once per day, and only as a "verified" person if their browser ran the plugin's own tiny JavaScript beacon (served by the plugin itself, calling back to the same site with a signed single-use token — no cookies, no external service). Visitors without the beacon are shown separately as "unconfirmed"; page views remain a secondary figure.
+* The headline figure is labelled as what it is: a probable classification with a margin of error, shown next to the number in the panel.
 
 The summary (people today and over 7 days, the class split, the named bot list with verdicts) is free. The Pro plan unlocks the 30-day daily history, the per-IP detail and the per-page time series for probable people.
 
@@ -63,10 +59,10 @@ The summary (people today and over 7 days, the class split, the named bot list w
 WordPress will not let anyone rename the wp-admin folder — but the door attackers actually use is the **login**, and that one moves:
 
 1. You pick a secret slug (for example `/my-own-door-42`). Your real login now lives there, with your usual password.
-2. The classic `/wp-login.php` becomes the decoy's front door: without a real session, any password "works" — straight into the fake admin.
+2. The classic `/wp-login.php` becomes a decoy door: without a real session it serves a login page with nothing behind it — no attempt ever gets in, every attempt is recorded, the IP is flagged from the first attempt, and past the threshold that door answers the IP a 404.
 3. Already logged in? The classic door stays real for you. A rescue link (shown only in your Decoy panel) opens the real login if you ever lose the secret address, and deactivating the plugin turns the door off.
 
-And the door is never advertised: with the door on, `/wp-admin` answers **404** to anyone without a real session (WordPress would otherwise redirect strangers straight to your secret login URL), while `/wp-login.php` keeps playing the decoy. If your own session expires and you land on that 404, just open your secret door directly — that is the point of it.
+And the door is never advertised: with the door on, `/wp-admin` answers **404** to anyone without a real session (WordPress would otherwise redirect strangers straight to your secret login URL), while `/wp-login.php` keeps playing the decoy. If your session expires and you land on that 404, open your secret door directly — that is the point of it.
 
 Off by default; multisite networks are not supported for the door (the IP trap still works there).
 
@@ -76,7 +72,7 @@ No tool can promise 100% security. This decoy stops and studies guessers; it doe
 == Installation ==
 
 1. In WordPress, go to Plugins → Add New → Upload Plugin, select the ZIP, and activate it.
-2. Open Vidal Decoy to review settings and confirm that the plugin can write its evidence store: a private folder outside the public root when the server allows it, otherwise a sealed folder under uploads or wp-content (denied to web access with an .htaccess rule and a silent index.php). The plugin needs that folder for local logging and IP marks, and it encrypts everything it stores there (AES-256-GCM; the key is kept in a WordPress option — if you ever restore a database backup without the plugin's options, old evidence can no longer be read, by design).
+2. Open Vidal Decoy to review settings and confirm that the plugin can write its evidence store: a private folder outside the public root when the server allows it, otherwise a sealed folder under uploads or wp-content (denied to web access with an .htaccess rule and a silent index.php). Everything stored there is encrypted (AES-256-GCM; the key is kept in a WordPress option — if you ever restore a database backup without the plugin's options, old evidence can no longer be read, by design).
 3. If upgrading from a build that stored evidence in wp-content/vsd-data, verify that the old directory is inaccessible over HTTP. The plugin migrates known files to the private directory when it can do so without overwriting existing evidence.
 
 == External services ==
@@ -93,7 +89,7 @@ What it is: a plain counter of the active installations of Vidal's free plugins,
 What data is sent, and when:
 
 * Activation — only when an administrator clicks "Activate FREE Licence" in the plugin panel or the admin notice: the site URL, the plugin slug (vidal-security-decoy) and the plugin version. The service answers with an installation ID and a free licence key, which the plugin stores.
-* Weekly digest registration — only on sites running 0.6.9 or later, and only while a licence is active: right after activation, and again on the weekly heartbeat if the address changed, the plugin sends the site administrator's email address in a separate call, together with the plugin slug, the installation ID and the licence. The service stores it on the installation record and uses it for one thing only: emailing the site its weekly decoy digest ("Your week in the Decoy network", every Monday) with the events its own trap reported and the network's flagged-IP figures. The panel declares this next to the activation button before you click it.
+* Weekly digest registration — only on sites running 0.6.9 or later, and only while a licence is active: right after activation, and again on the weekly heartbeat if the address changed, the plugin sends the site administrator's email address in a separate call, with the plugin slug, the installation ID and the licence. The service stores it on the installation record and uses it for one thing only: emailing the site its weekly decoy digest ("Your week in the Decoy network", every Monday). The panel declares this next to the activation button before you click it.
 * Weekly heartbeat — only while a licence is active: the plugin slug, the installation ID, the licence and the current plugin version.
 * Uninstall — only if a licence was active: the plugin slug, the installation ID and the licence, so the installation stops being counted and its counter record is deleted.
 
@@ -101,16 +97,15 @@ Apart from the digest registration described above (0.6.9+), nothing else is sen
 
 This service is provided by Vidal Digital Miami. Terms of service: https://v8.vidalbooking.com/downloads/vidal-security-decoy-terms.html — Privacy policy: https://v8.vidalbooking.com/downloads/vidal-security-decoy-privacy.html
 
-= Vidal sensor network (/flow/senuelo/reportar, /flow/senuelo/paquete and /flow/senuelo/denuncias) =
+= Vidal sensor network (/flow/senuelo/reportar and /flow/senuelo/paquete) =
 
-What it is: an optional, shared early-warning network among sites running Vidal decoys. Sites that opt in report decoy events to the central service and, in exchange, receive a signed daily list of the IP addresses the whole network has condemned, so those IPs are diverted to the decoy before they ever knock.
+What it is: an optional, shared early-warning network among sites running Vidal decoys. Sites that opt in report decoy events to the central service and, in exchange, receive a signed daily list of the IP addresses the whole network has condemned, so those IPs are flagged on your site before they ever knock.
 
 What data is sent, and when: only when an administrator turns on "Report to the network" under Vidal Decoy → Settings AND a free licence is active. The setting is off by default and both conditions are required.
 
-* Reports, twice a day: the site URL, the installation ID and the licence, plus the queued decoy events. Each event contains the attacking visitor's IP address, the timestamp, the event type, the username that visitor attempted, the decoy route or action involved, and password metadata (length and character classes only — never the password itself, and never data of the site's real users). Since 0.3.7 the events also include `regalo_visto`: the unique code of a bait backup copy whose HTML report was opened somewhere, together with the IP address that opened it. Since 0.6.17 they also include `login_senuelo`: attempts against the optional independent decoy login page (a standalone fake login at a custom path, off by default), reported from the first attempt with the same fields, so the network can quarantine that IP exactly like a mirage attacker.
-* Heartbeat (since 0.6.15): under the same two conditions, every report batch leads with a heartbeat event about the plugin itself, and an hourly scheduled run sends one even when the event queue is empty, so the service can tell a healthy, quiet site from one that stopped reporting. The heartbeat contains the number of decoy events still queued, the time of the last accepted delivery, the scheduler's status by the site's own clock, the number of consecutive failed sends, the version of the last quarantine package applied and the plugin version. It carries no visitor data.
-* Quarantine download, once a day: the plugin asks the service for the signed package, sending the site URL, the installation ID and the licence. The package is verified against an HMAC signature made with your own licence before a single IP is applied. Network marks are stored separately from local marks, and your own whitelist always wins over the network list.
-* Abuse-report status, on the same daily call (since 0.6.16): the plugin also asks the service for this site's own automatic abuse-report status, sending the same three data items (site URL, installation ID and licence) and receiving, HMAC-signed with the site's licence like the quarantine package, whether automatic reporting is enabled for the site and the list of abuse reports the service has sent on its behalf (date, provider and reported IP addresses). Nothing else is sent, and the panel only displays what the signed answer contains.
+* Reports, twice a day: the site URL, the installation ID and the licence, plus the queued decoy events. Each event contains the attacking visitor's IP address, the timestamp, the event type, the username that visitor attempted, the decoy route or action involved, and password metadata (length and character classes only — never the password itself, and never data of the site's real users). Since 0.3.7 the events also include `regalo_visto`: the unique code of a bait backup copy whose HTML report was opened somewhere, together with the IP address that opened it. Since 0.6.17 they also include `login_senuelo`: attempts against the optional independent decoy login page (a standalone fake login at a custom path, off by default), reported from the first attempt. Since 0.7.0 those decoy-login events carry the full capture of what the attacker himself sent to a page where no real user exists: at the Login 404, the password he typed (in plain text), the full form body, his headers and cookies, his source port, and the sequence and cadence of his attempts, plus a companion beacon event (`login_senuelo_senal`) with JavaScript execution, language and time zone. At the classic door (secret door active) the same capture travels except the password itself, which stays metadata-only there because a legitimate user could mistype at that door. Events about your real login never carry a password — metadata only, as always.
+* Heartbeat (since 0.6.15): under the same two conditions, every report batch leads with a heartbeat event about the plugin itself, and an hourly run sends one even when the queue is empty, so the service can tell a healthy, quiet site from one that stopped reporting. It contains the queued-event count, the last accepted delivery time, the scheduler's status, the count of consecutive failed sends, the last quarantine package version applied and the plugin version. It carries no visitor data.
+* Quarantine download, once a day: the plugin asks the service for the signed package, sending the site URL, the installation ID and the licence. The package is verified against an HMAC signature made with your own licence before a single IP is applied. Network marks are stored separately from local marks, and your whitelist always wins.
 
 Clear the reporting checkbox and save to stop new reports and stop applying the network list. Event reports already sent are kept by the service for up to 90 days and then deleted, as described in the privacy policy linked above.
 
@@ -118,9 +113,15 @@ This service is provided by Vidal Digital Miami. Terms of service: https://v8.vi
 
 = Support link =
 
-The "Open a support ticket" button in the plugin panel opens https://vidalforensics.com/decoy-support.html in your browser with the site URL, the plugin version and the form language prefilled. This happens only when you click the button; nothing is sent in the background.
+The "Open a support ticket" button in the panel opens https://vidalforensics.com/decoy-support.html with the site URL, the plugin version and the form language prefilled. Only when you click it; nothing is sent in the background.
 
 == Changelog ==
+
+= 0.7.0 =
+* Adiós al espejismo: el panel falso desaparece por completo. Hasta la 0.6.18, una IP marcada que volvía a probar suerte «entraba» a un wp-admin inventado; desde esta versión no hay ningún panel falso detrás de las trampas. Queda la doctrina que funciona: marcar, registrar con evidencia completa, reportar a la red y, con el Modo Escudo, bloquear de verdad. Los ajustes, rutas, la cookie de sesión del espejismo y sus textos se han retirado del plugin. Los eventos antiguos «espejismo_*» de registros anteriores siguen en tu historial local, pero ya no se genera ninguno nuevo.
+* El Login 404 captura TODO lo que el atacante envía: como detrás de esa puerta no hay ningún usuario real, cada intento guarda ahora la contraseña probada tal cual, el cuerpo completo del formulario (con cualquier campo extra que el robot añada), las cookies que presentó, la query string, el método y la ruta exactos, todas las cabeceras (User-Agent, Referer, Accept-Language, X-Forwarded-For…), la IP y el puerto de origen, y la secuencia y cadencia de los intentos de cada IP (número de intento y segundos desde el anterior). Si la pantalla carga en un navegador real, una baliza mínima añade lo que el propio navegador entrega al cargar: si ejecutó JavaScript, su idioma y su zona horaria (evento «login_senuelo_senal»). Nada se va a buscar a la máquina del atacante: solo se guarda lo que él mismo envió a esta puerta. Y en el login REAL nada cambia: las contraseñas siguen guardándose solo como metadatos, porque allí sí hay usuarios legítimos.
+* La puerta clásica, con la puerta secreta activa, adopta la doctrina del Login 404: ningún intento entra jamás, la IP queda marcada desde el primero y al superar el umbral la puerta le devuelve un 404. Sus intentos viajan como eventos «login_senuelo» con la vía «puerta» y la foto completa de la petición — salvo la contraseña, que aquí no se guarda en claro (solo metadatos): en la puerta clásica un usuario legítimo despistado sí puede teclear la suya.
+* La central (Bruno) escucha ahora los intentos al Login 404 de punta a punta: el receptor acepta los eventos «login_senuelo» y «login_senuelo_senal» con su captura completa, las campañas correlacionan también los usuarios probados en esas puertas, y las denuncias automáticas se alimentan de los intentos a las puertas falsas igual que antes se alimentaban del espejismo — misma anti-duplicación global por IP, mismo alta de sitios Pro y mismo contacto de abuso verificado. El paquete de evidencia suma, por cada IP, su clasificación de origen (VPN, proxy, nodo Tor, centro de datos/hosting o conexión residencial/móvil) con país, ciudad aproximada, ASN y proveedor, marcada como «probable» siempre que la fuente no la confirme. El paquete que sale al proveedor sigue sin incluir contraseñas probadas ni cookies: eso queda en el registro interno de Bruno.
 
 = 0.6.18 =
 * Nuevo: lista blanca manual. En Ajustes puedes escribir tus propias direcciones — una IP exacta o un rango CIDR (IPv4 o IPv6), una por línea — y quedan exentas para siempre: la lista es permanente (no caduca como la bendición automática de 24 horas al entrar con tu contraseña, que sigue funcionando en paralelo) y manda sobre todo lo demás, incluida la cuarentena de la red. Desde una dirección de la lista, los intentos se anotan en el registro, pero la IP no se marca, no se desvía al espejismo ni se bloquea; en el Login 404 el intento se registra sin marca y sin escalada al 404. Al guardar, cada línea se valida: las que no sean una IP ni un CIDR válido se rechazan con un aviso que las nombra, y no se guardan.

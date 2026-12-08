@@ -10,9 +10,12 @@
  * Reglas de la casa:
  *  - Si la central no responde (o aun no recoge reportes del señuelo),
  *    no pasa nada: la cola espera y el plugin sigue cazando en local.
- *  - Solo viajan eventos de la trampa: IPs atacantes, rutas del
- *    espejismo y toques de canario. Nunca datos del sitio ni de
- *    sus usuarios reales.
+ *  - Solo viajan eventos de la trampa: IPs atacantes, intentos a
+ *    las puertas falsas (Login 404 y puerta clásica) con la
+ *    evidencia completa que el atacante envió, y toques de canario.
+ *    Nunca datos del sitio ni de sus usuarios reales: en las
+ *    puertas falsas no existe ningún usuario real, y del login
+ *    real solo viajan los metadatos del intento, jamás la clave.
  *  - El envio NUNCA ocurre con el bloqueo de la cola puesto (0.4.7):
  *    se prepara el lote bajo bloqueo, se libera, se transmite (hasta
  *    6 s) y se confirma en una transaccion breve. Cada lote lleva un
@@ -48,11 +51,11 @@ class VIDASEDE_Reporter
     public static function encolar(array $ev)
     {
         static $utiles = array(
-            'login_fallido' => 1, 'ip_marcada' => 1, 'espejismo_login' => 1,
-            'espejismo_pagina' => 1, 'espejismo_accion' => 1,
+            'login_fallido' => 1, 'ip_marcada' => 1,
             'honeytoken_backup' => 1, 'canario_usado' => 1,
             'honeytoken_wpconfig' => 1, 'escudo_bloqueo' => 1,
             'regalo_visto' => 1, 'login_senuelo' => 1,
+            'login_senuelo_senal' => 1,
         );
         if (empty($utiles[$ev['tipo'] ?? ''])) { return; }
         VIDASEDE_Store::transaccion('cola', function ($dir) use ($ev) {
