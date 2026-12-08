@@ -4,7 +4,7 @@ Tags: security, honeypot, decoy, login, deception
 Requires at least: 5.8
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 0.7.0
+Stable tag: 0.7.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -116,6 +116,10 @@ This service is provided by Vidal Digital Miami. Terms of service: https://v8.vi
 The "Open a support ticket" button in the panel opens https://vidalforensics.com/decoy-support.html with the site URL, the plugin version and the form language prefilled. Only when you click it; nothing is sent in the background.
 
 == Changelog ==
+
+= 0.7.1 =
+* La activación FREE se ofrece en el momento justo: cuando tu Login 404 frena su primer ataque, el panel muestra una tarjeta con la fecha y la IP de ese ataque y el botón de activación ahí mismo. Tu señuelo conoce a los que ya te atacaron a ti; con FREE conoce también a los que atacaron a los demás sitios de la red, porque su lista de IPs marcadas se aplica sola en tu sitio cada día, y cada lunes recibes tu parte semanal por correo. Sin coste, sin tarjeta, y el plugin funciona completo actives o no.
+
 
 = 0.7.0 =
 * Adiós al espejismo: el panel falso desaparece por completo. Hasta la 0.6.18, una IP marcada que volvía a probar suerte «entraba» a un wp-admin inventado; desde esta versión no hay ningún panel falso detrás de las trampas. Queda la doctrina que funciona: marcar, registrar con evidencia completa, reportar a la red y, con el Modo Escudo, bloquear de verdad. Los ajustes, rutas, la cookie de sesión del espejismo y sus textos se han retirado del plugin. Los eventos antiguos «espejismo_*» de registros anteriores siguen en tu historial local, pero ya no se genera ninguno nuevo.

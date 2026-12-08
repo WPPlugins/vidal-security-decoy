@@ -633,6 +633,17 @@ class VIDASEDE_Store
             }
             @chmod($f, 0600);
         });
+        // El primer ataque cazado (0.7.1): se anota una sola vez,
+        // para que el panel ofrezca la activación FREE justo cuando
+        // la protección ya demostró su valor en este sitio.
+        if (in_array($tipo, array('login_senuelo', 'login_senuelo_vista', 'login_senuelo_olvido', 'ip_marcada', 'login_fallido', 'honeytoken_wpconfig', 'honeytoken_backup', 'impostor', 'escudo_bloqueo'), true)
+            && !get_option('vidasede_primer_ataque')) {
+            update_option('vidasede_primer_ataque', array(
+                'ts'   => $ev['ts'],
+                'ip'   => $ev['ip'],
+                'tipo' => $tipo,
+            ), false);
+        }
         VIDASEDE_Reporter::encolar($ev);
     }
 
