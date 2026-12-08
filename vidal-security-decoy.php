@@ -3,7 +3,7 @@
  * Plugin Name:       Vidal Security Decoy
  * Plugin URI:        https://vidalforensics.com
  * Description:       El Login 404: una pantalla de login en una ruta tuya detrás de la que no hay nada. Cada intento queda registrado desde el primero con toda la evidencia que el atacante envía (usuario y contraseña probados, navegador, cabeceras, cookies y el cuerpo del formulario), la IP queda marcada y reportada a la red de Vidal, y al insistir la ruta le devuelve un 404. Con puerta secreta para tu login real, lista blanca manual y cuarentena de red. Gratis con licencia FREE opcional.
- * Version:           0.7.2
+ * Version:           0.7.3
  * Author:            Vidal Digital Miami
  * Author URI:        https://vidaldigitalmiami.com
  * License:           GPL-2.0-or-later
@@ -17,7 +17,7 @@ if (!defined('ABSPATH')) {
     exit;
 }
 
-define('VIDASEDE_VERSION', '0.7.2');
+define('VIDASEDE_VERSION', '0.7.3');
 
 require_once __DIR__ . '/includes/vidal-contador.php';
 // El actualizador del canal propio es la UNICA pieza que el paquete de
@@ -352,6 +352,11 @@ register_activation_hook(__FILE__, function () {
     VIDASEDE_Store::dir();     // crea el almacen privado protegido
     VIDASEDE_Store::migrar_legacy(); // conserva registros antiguos de 0.2.1
     VIDASEDE_Store::semilla(); // nace la semilla canario de la instalacion
+    // 0.7.3: el Login 404 nace encendido — si la opcion no existe,
+    // queda escrita en 1 desde la activacion (ver Senuelo::activa()).
+    if (get_option(VIDASEDE_Senuelo::OPT_ACTIVO, null) === null) {
+        update_option(VIDASEDE_Senuelo::OPT_ACTIVO, 1, false);
+    }
     if (!wp_next_scheduled('vidasede_reportar_eventos')) {
         wp_schedule_event(time() + HOUR_IN_SECONDS * 6, 'twicedaily', 'vidasede_reportar_eventos');
     }

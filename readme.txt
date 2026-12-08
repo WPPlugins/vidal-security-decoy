@@ -4,7 +4,7 @@ Tags: security, honeypot, decoy, login, deception
 Requires at least: 5.8
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 0.7.2
+Stable tag: 0.7.3
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -116,6 +116,10 @@ This service is provided by Vidal Digital Miami. Terms of service: https://v8.vi
 The "Open a support ticket" button in the panel opens https://vidalforensics.com/decoy-support.html with the site URL, the plugin version and the form language prefilled. Only when you click it; nothing is sent in the background.
 
 == Changelog ==
+
+= 0.7.3 =
+* Cambio: el Login 404 (la pantalla de login falsa en /login.php) ahora viene ENCENDIDO por defecto: al activar el plugin queda armado sin tocar ningun ajuste, y los sitios que actualicen sin haber guardado nunca los ajustes lo reciben encendido tambien. Quien lo apago en Ajustes lo sigue teniendo apagado: tu eleccion guardada manda sobre el nuevo defecto.
+
 
 = 0.7.2 =
 * La licencia FREE ya no se activa con un clic: se registra sola al activar el plugin. Desaparecen el boton de activacion del panel y el aviso de invitacion; si la central no responde al instalar, el registro se reintenta solo hasta completarse. La tarjeta del primer ataque queda como aviso informativo. Viajan los mismos datos de siempre: la URL de tu sitio, el nombre del plugin, su version y el correo del administrador (para tu parte semanal).

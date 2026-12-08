@@ -120,7 +120,16 @@ class VIDASEDE_Senuelo
         if (function_exists('is_multisite') && is_multisite()) {
             return false;
         }
-        if (!(int) get_option(self::OPT_ACTIVO, 0)) {
+        // 0.7.3: el Login 404 nace ENCENDIDO (decision de Juan,
+        // 2026-12-08: «automatico tambien el login 404»). Si la
+        // opcion no existe, el sitio nunca guardo ajustes: vale ON.
+        // Si existe, manda lo guardado: quien lo apago en Ajustes
+        // lo sigue teniendo apagado tras actualizar.
+        $v = get_option(self::OPT_ACTIVO, null);
+        if ($v === null) {
+            $v = 1;
+        }
+        if (!(int) $v) {
             return false;
         }
         return self::ruta_valida(self::ruta());
