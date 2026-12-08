@@ -3,7 +3,7 @@
  * Plugin Name:       Vidal Security Decoy
  * Plugin URI:        https://vidalforensics.com
  * Description:       El Login 404: una pantalla de login en una ruta tuya detrás de la que no hay nada. Cada intento queda registrado desde el primero con toda la evidencia que el atacante envía (usuario y contraseña probados, navegador, cabeceras, cookies y el cuerpo del formulario), la IP queda marcada y reportada a la red de Vidal, y al insistir la ruta le devuelve un 404. Con puerta secreta para tu login real, lista blanca manual y cuarentena de red. Gratis con licencia FREE opcional.
- * Version:           0.7.1
+ * Version:           0.7.2
  * Author:            Vidal Digital Miami
  * Author URI:        https://vidaldigitalmiami.com
  * License:           GPL-2.0-or-later
@@ -17,7 +17,7 @@ if (!defined('ABSPATH')) {
     exit;
 }
 
-define('VIDASEDE_VERSION', '0.7.1');
+define('VIDASEDE_VERSION', '0.7.2');
 
 require_once __DIR__ . '/includes/vidal-contador.php';
 // El actualizador del canal propio es la UNICA pieza que el paquete de
@@ -141,8 +141,79 @@ add_action('admin_init', function () {
 // correo del administrador cambia, la central lo aprende esa semana.
 add_action('vidal_contador_latido_vidal-security-decoy', array('VIDASEDE_Parte', 'sincronizar'));
 
-// Contador de instalaciones + licencia FREE (opcional, nunca bloquea).
+// Contador de instalaciones + licencia FREE (nunca bloquea).
 Vidal_Contador::registrar('vidal-security-decoy', VIDASEDE_VERSION, __FILE__, 'Vidal Security Decoy');
+
+// 0.7.2: registro AUTOMATICO de la licencia FREE, conducido desde
+// este archivo principal por la misma razon que el rescate: la
+// copia del modulo contador que gana la carrera de carga puede ser
+// la de otro plugin (una vieja, sin registro automatico), y el
+// registro del Decoy no puede depender de esa loteria. Idempotente:
+// si ya hay licencia guardada no hace nada, y la central reutiliza
+// el registro del sitio si ya existia. El parte semanal (correo del
+// administrador) sigue viajando con el latido, como hasta ahora.
+function vidasede_registro_automatico()
+{
+    $d = get_option('vidal_contador_vidal-security-decoy', array());
+    if (is_array($d) && !empty($d['licencia'])) {
+        return;
+    }
+    $central = (class_exists('Vidal_Contador') && defined('Vidal_Contador::CENTRAL'))
+        ? Vidal_Contador::CENTRAL
+        : 'https://v8.vidalbooking.com/flow/contador';
+    $resp = wp_remote_post($central . '/activar', array(
+        'timeout'  => 4,
+        'blocking' => true,
+        'headers'  => array('Content-Type' => 'application/json'),
+        'body'     => wp_json_encode(array(
+            'plugin'  => 'vidal-security-decoy',
+            'sitio'   => home_url(),
+            'version' => VIDASEDE_VERSION,
+        )),
+    ));
+    if (is_wp_error($resp)) {
+        return;
+    }
+    $res = json_decode(wp_remote_retrieve_body($resp), true);
+    if (!is_array($res) || empty($res['ok'])) {
+        return;
+    }
+    $guardar = array(
+        'id'       => isset($res['id']) ? $res['id'] : '',
+        'activada' => time(),
+        'plan'     => (isset($res['plan']) && $res['plan'] === 'pro') ? 'pro' : 'free',
+    );
+    if (!empty($res['licencia'])) {
+        $guardar['licencia'] = $res['licencia'];
+    } elseif (is_array($d) && !empty($d['licencia'])) {
+        $guardar['licencia'] = $d['licencia'];
+        $guardar['id'] = isset($d['id']) ? $d['id'] : $guardar['id'];
+    }
+    update_option('vidal_contador_vidal-security-decoy', $guardar, false);
+    delete_transient('vidal_contador_aviso_vidal-security-decoy');
+    delete_option('vidal_contador_aviso_ts_vidal-security-decoy');
+}
+register_activation_hook(__FILE__, 'vidasede_registro_automatico');
+add_action('admin_init', function () {
+    if (!current_user_can('activate_plugins')) {
+        return;
+    }
+    $d = get_option('vidal_contador_vidal-security-decoy', array());
+    if (is_array($d) && !empty($d['licencia'])) {
+        return;
+    }
+    $ultimo = (int) get_option('vidal_contador_auto_ts_vidal-security-decoy', 0);
+    if (time() - $ultimo > DAY_IN_SECONDS) {
+        update_option('vidal_contador_auto_ts_vidal-security-decoy', time(), false);
+        vidasede_registro_automatico();
+    }
+});
+add_action('vidal_contador_latido_vidal-security-decoy', function () {
+    $d = get_option('vidal_contador_vidal-security-decoy', array());
+    if (!is_array($d) || empty($d['licencia'])) {
+        vidasede_registro_automatico();
+    }
+}, 5);
 
 // Rescate de la activacion FREE (patron Geo 0.12.2): el hook
 // admin_post_vidal_contador_activar es COMPARTIDO por todos los

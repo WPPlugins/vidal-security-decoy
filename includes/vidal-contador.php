@@ -48,11 +48,17 @@ class Vidal_Contador
         );
 
         register_activation_hook($plugin_file, function () use ($slug) {
-            // Latido semanal: se agenda siempre; solo llama si hay licencia activa.
+            // Latido semanal: se agenda siempre; mantiene viva la
+            // instalacion y, si el registro automatico no llego, lo
+            // reintenta el solo.
             if (!wp_next_scheduled('vidal_contador_latido_' . $slug)) {
                 wp_schedule_event(time() + DAY_IN_SECONDS, 'weekly', 'vidal_contador_latido_' . $slug);
             }
-            set_transient('vidal_contador_aviso_' . $slug, 1, DAY_IN_SECONDS);
+            // 0.7.2: registro AUTOMATICO al activar el plugin
+            // (decision de Juan, 2026-12-08: «que se active por
+            // defecto; ya no tiene caso activarlo o no»). Sin clic,
+            // sin invitacion.
+            self::autoactivar($slug);
         });
 
         register_deactivation_hook($plugin_file, function () use ($slug) {
@@ -66,9 +72,10 @@ class Vidal_Contador
             self::latido($slug);
         });
 
-        // Invitacion tambien para quien ACTUALIZA (el hook de activacion no
-        // se dispara en una actualizacion): como maximo una vez por semana
-        // hasta que active su licencia FREE.
+        // 0.7.2: la invitacion desaparece. En su lugar,
+        // auto-reparacion: las instalaciones que llegan por
+        // ACTUALIZACION o cuyo registro inicial fallo se registran
+        // solas, como mucho un intento al dia, en silencio.
         add_action('admin_init', function () use ($slug) {
             if (!current_user_can('activate_plugins')) {
                 return;
@@ -77,19 +84,18 @@ class Vidal_Contador
             if (!empty($d['licencia'])) {
                 return;
             }
-            $ultimo = (int) get_option('vidal_contador_aviso_ts_' . $slug, 0);
-            if (time() - $ultimo > 7 * DAY_IN_SECONDS) {
-                set_transient('vidal_contador_aviso_' . $slug, 1, DAY_IN_SECONDS);
-                update_option('vidal_contador_aviso_ts_' . $slug, time(), false);
+            $ultimo = (int) get_option('vidal_contador_auto_ts_' . $slug, 0);
+            if (time() - $ultimo > DAY_IN_SECONDS) {
+                update_option('vidal_contador_auto_ts_' . $slug, time(), false);
+                self::autoactivar($slug);
             }
         });
 
+        // El gestor del envio se conserva por compatibilidad (un
+        // formulario viejo en cache todavia puede postear), aunque
+        // el panel ya no dibuja ningun boton.
         add_action('admin_post_vidal_contador_activar', function () use ($slug) {
             self::manejar_activacion($slug);
-        });
-
-        add_action('admin_notices', function () use ($slug) {
-            self::aviso($slug);
         });
     }
 
@@ -123,7 +129,53 @@ class Vidal_Contador
         return is_array($data) ? $data : null;
     }
 
-    /** El administrador pulsa "Activar licencia FREE". */
+    /**
+     * 0.7.2: registra la instalacion en la central SIN clic.
+     * Si la central no responde, devuelve false y se reintentara
+     * solo (auto-reparacion diaria y latido semanal).
+     */
+    private static function autoactivar($slug)
+    {
+        $d = self::datos($slug);
+        if (!empty($d['licencia'])) {
+            return true;
+        }
+        $cfg = isset(self::$plugins[$slug]) ? self::$plugins[$slug] : array('version' => '', 'nombre' => $slug);
+        $res = self::llamar('/activar', array(
+            'plugin'  => $slug,
+            'sitio'   => home_url(),
+            'version' => $cfg['version'],
+        ));
+        if ($res && !empty($res['ok'])) {
+            self::guardar_respuesta($slug, $res);
+            return true;
+        }
+        return false;
+    }
+
+    /** Guarda la respuesta de /activar en la opcion del contador. */
+    private static function guardar_respuesta($slug, $res)
+    {
+        $guardar = array(
+            'id'       => isset($res['id']) ? $res['id'] : '',
+            'activada' => time(),
+            'plan'     => (isset($res['plan']) && $res['plan'] === 'pro') ? 'pro' : 'free',
+        );
+        if (!empty($res['licencia'])) {
+            $guardar['licencia'] = $res['licencia'];
+        } else {
+            $prev = self::datos($slug);
+            if (!empty($prev['licencia'])) {
+                $guardar['licencia'] = $prev['licencia'];
+                $guardar['id'] = $prev['id'];
+            }
+        }
+        update_option(self::opcion($slug), $guardar, false);
+        delete_transient('vidal_contador_aviso_' . $slug);
+        delete_option('vidal_contador_aviso_ts_' . $slug);
+    }
+
+    /** Via heredada: un formulario de activacion (ya no se dibuja). */
     private static function manejar_activacion($slug)
     {
         if (!current_user_can('activate_plugins')) {
@@ -151,25 +203,7 @@ class Vidal_Contador
         ));
 
         if ($res && !empty($res['ok'])) {
-            $guardar = array(
-                'id'       => isset($res['id']) ? $res['id'] : '',
-                'activada' => time(),
-                'plan'     => (isset($res['plan']) && $res['plan'] === 'pro') ? 'pro' : 'free',
-            );
-            if (!empty($res['licencia'])) {
-                $guardar['licencia'] = $res['licencia'];
-            } else {
-                // Re-activacion: la central reutiliza el registro; conservamos
-                // la licencia ya guardada si existia.
-                $prev = self::datos($slug);
-                if (!empty($prev['licencia'])) {
-                    $guardar['licencia'] = $prev['licencia'];
-                    $guardar['id'] = $prev['id'];
-                }
-            }
-            update_option(self::opcion($slug), $guardar, false);
-            delete_transient('vidal_contador_aviso_' . $slug);
-            delete_option('vidal_contador_aviso_ts_' . $slug);
+            self::guardar_respuesta($slug, $res);
             $ok = 1;
         } else {
             $ok = 0;
@@ -186,6 +220,9 @@ class Vidal_Contador
         $slug = sanitize_key($slug);
         $d = self::datos($slug);
         if (empty($d['id']) || empty($d['licencia'])) {
+            // 0.7.2: sin licencia, lo que toca es registrar la
+            // instalacion, automaticamente.
+            self::autoactivar($slug);
             return;
         }
         $cfg = isset(self::$plugins[$slug]) ? self::$plugins[$slug] : array('version' => '');
@@ -226,42 +263,7 @@ class Vidal_Contador
         }
         delete_option(self::opcion($slug));
         delete_option('vidal_contador_aviso_ts_' . $slug);
-    }
-
-    private static function aviso($slug)
-    {
-        if (!current_user_can('activate_plugins')) {
-            return;
-        }
-        $nombre = isset(self::$plugins[$slug]) ? self::$plugins[$slug]['nombre'] : $slug;
-        $d = self::datos($slug);
-        $resultado = isset($_GET['vidal_contador_' . $slug]) ? sanitize_key($_GET['vidal_contador_' . $slug]) : '';
-
-        if (!empty($d['licencia'])) {
-            if ($resultado === 'ok') {
-                echo '<div class="notice notice-success is-dismissible"><p><strong>' .
-                    esc_html($nombre) . ':</strong> licencia FREE activa. Tu instalación ya cuenta. ¡Gracias!</p></div>';
-            }
-            return;
-        }
-
-        if ($resultado === 'error') {
-            echo '<div class="notice notice-warning is-dismissible"><p><strong>' .
-                esc_html($nombre) . ':</strong> no se pudo contactar con la central de licencias. El plugin sigue funcionando; inténtalo de nuevo cuando quieras.</p></div>';
-        }
-
-        if (!get_transient('vidal_contador_aviso_' . $slug) && $resultado === '') {
-            return;
-        }
-
-        $url = admin_url('admin-post.php');
-        echo '<div class="notice notice-info is-dismissible"><p><strong>' . esc_html($nombre) . '</strong> — ' .
-            'Activa tu licencia FREE: gratis, sin tarjeta y opcional. Al activarla, tu sitio envía a la central de Vidal solo tres datos — la URL de tu sitio, el nombre del plugin y su versión — nada más: ni correos, ni usuarios, ni contenido. Sirve para contar las instalaciones activas; un latido semanal mantiene el conteo al día y, si desinstalas el plugin, la central recibe el aviso y deja de contar. El plugin funciona completo actives o no, y si la central no responde, tu sitio ni se entera.</p>' .
-            '<form method="post" action="' . esc_url($url) . '" style="margin:0 0 10px;">' .
-            '<input type="hidden" name="action" value="vidal_contador_activar">' .
-            wp_nonce_field('vidal_contador_activar_' . $slug, '_wpnonce', true, false) . // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- wp_nonce_field() output is generated by WordPress core and must be printed unescaped.
-            '<button type="submit" class="button button-primary">Activar licencia FREE</button>' .
-            '</form></div>';
+        delete_option('vidal_contador_auto_ts_' . $slug);
     }
 }
 
