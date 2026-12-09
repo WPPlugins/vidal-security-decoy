@@ -29,6 +29,20 @@
  *    version de la central al dia sin esperar al latido semanal:
  *    el registro ya no sale congelado tras una actualizacion.
  *
+ * Cambio 2026-12-09 (Decoy 0.7.6): el refresco de version tras
+ * actualizar quedaba corto en un caso real (Hanoi): las opciones
+ * guardadas por las versiones 0.6.x NO tienen campo «version», y
+ * el gestor de admin_init exigia isset($d['version']) para actuar:
+ * sin ese campo no habia latido de version ni nada, y el registro
+ * de la central se quedaba en la version vieja para siempre. Ahora,
+ * si la version guardada difiere de la que corre — incluida la
+ * opcion sin campo «version» — el plugin se RE-REGISTRA con
+ * /activar en el primer admin_init tras la actualizacion:
+ * la central reutiliza el mismo registro, rota la licencia y
+ * devuelve la nueva, y la opcion queda con la version al dia.
+ * Si la central no responde, no se toca nada y se reintenta en el
+ * siguiente admin_init.
+ *
  * Uso en el plugin anfitrion (archivo principal):
  *   require_once __DIR__ . '/includes/vidal-contador.php';
  *   Vidal_Contador::registrar('mi-plugin', MI_VERSION, __FILE__, 'Mi Plugin');
@@ -96,14 +110,20 @@ class Vidal_Contador
             $ultimo = (int) get_option('vidal_contador_auto_ts_' . $slug, 0);
             $toca = time() - $ultimo > DAY_IN_SECONDS;
             if (!empty($d['licencia'])) {
-                // 2026-12-09: con licencia valida pero VERSION distinta
-                // de la guardada (el plugin se actualizo), un latido al
-                // dia pone la version de la central al dia en vez de
-                // esperar al latido semanal.
+                // 0.7.6: con licencia guardada pero VERSION distinta
+                // de la que corre, el plugin se RE-REGISTRA con
+                // /activar (ver re_registrar()). Ojo al caso que
+                // destapo Hanoi: las opciones de la era 0.6.x no
+                // guardan campo «version», y el arreglo de la 0.7.5
+                // exigia isset($d['version']) para actuar — sin ese
+                // campo no pasaba nada y la central se quedaba en la
+                // version vieja para siempre. Sin campo = version
+                // vacia = distinta = re-registro. Y si la version ya
+                // es la que corre, no se llama: nada de bucles.
                 $cfg = isset(self::$plugins[$slug]) ? self::$plugins[$slug] : array('version' => '');
-                if ($toca && isset($d['version']) && $d['version'] !== $cfg['version']) {
-                    update_option('vidal_contador_auto_ts_' . $slug, time(), false);
-                    self::latido($slug);
+                $guardada = isset($d['version']) ? (string) $d['version'] : '';
+                if ($guardada !== (string) $cfg['version']) {
+                    self::re_registrar($slug);
                 }
                 return;
             }
@@ -199,6 +219,30 @@ class Vidal_Contador
         update_option(self::opcion($slug), $guardar, false);
         delete_transient('vidal_contador_aviso_' . $slug);
         delete_option('vidal_contador_aviso_ts_' . $slug);
+    }
+
+    /**
+     * 0.7.6: re-registro tras una ACTUALIZACION del plugin. Se llama
+     * a /activar con la version que corre: la central reutiliza el
+     * registro del sitio (no se duplica), rota su licencia y la
+     * devuelve, y guardar_respuesta() deja la opcion con la licencia
+     * nueva y la version al dia. Si la central no responde o no
+     * confirma, devuelve false SIN tocar las credenciales locales:
+     * el gestor de admin_init lo reintentara en la siguiente carga.
+     */
+    private static function re_registrar($slug)
+    {
+        $cfg = isset(self::$plugins[$slug]) ? self::$plugins[$slug] : array('version' => '', 'nombre' => $slug);
+        $res = self::llamar('/activar', array(
+            'plugin'  => $slug,
+            'sitio'   => home_url(),
+            'version' => $cfg['version'],
+        ));
+        if ($res && !empty($res['ok'])) {
+            self::guardar_respuesta($slug, $res);
+            return true;
+        }
+        return false;
     }
 
     /** Via heredada: un formulario de activacion (ya no se dibuja). */

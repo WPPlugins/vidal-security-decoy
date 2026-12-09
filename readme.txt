@@ -4,7 +4,7 @@ Tags: security, honeypot, decoy, login, deception
 Requires at least: 5.8
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 0.7.5
+Stable tag: 0.7.6
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -122,6 +122,9 @@ This service is provided by Vidal Digital Miami. Terms of service: https://v8.vi
 The "Open a support ticket" button in the plugin panel opens https://vidalforensics.com/decoy-support.html in your browser with the site URL, the plugin version and the form language prefilled. This happens only when you click the button; nothing is sent in the background.
 
 == Changelog ==
+
+= 0.7.6 =
+* Arreglo: tras actualizar el plugin, la version que la central conoce se pone al dia SIEMPRE. Las instalaciones que venian de versiones antiguas (0.6.x) guardaban su registro sin campo de version, y ese hueco dejaba el registro de la central congelado en la version vieja aunque el sitio ya corriera la nueva. Ahora, si la version guardada difiere de la que corre — o no hay version guardada — el plugin se re-registra solo al entrar al admin: la central reutiliza el mismo registro, rota la licencia y devuelve la nueva, sin duplicar la instalacion y sin clics. Si la central no responde, no se toca nada y se reintenta en la siguiente visita al admin.
 
 = 0.7.5 =
 * Arreglo: la instalacion ya no se queda congelada en la central. Si la central rechaza un latido (la licencia local ya no casa con su registro, por ejemplo tras una reinstalacion), el plugin se re-registra solo y recibe una licencia nueva para el mismo registro: sin clics y sin perder el historial. Y tras una actualizacion del plugin, la version que la central conoce se pone al dia en un dia como mucho, sin esperar al latido semanal — el registro de instalaciones deja de salir desfasado despues de actualizar.

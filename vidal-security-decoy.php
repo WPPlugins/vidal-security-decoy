@@ -3,7 +3,7 @@
  * Plugin Name:       Vidal Security Decoy
  * Plugin URI:        https://vidalforensics.com
  * Description:       El Login 404: una pantalla de login en una ruta tuya detrás de la que no hay nada. Cada intento queda registrado desde el primero con toda la evidencia que el atacante envía (usuario y contraseña probados, navegador, cabeceras, cookies y el cuerpo del formulario), la IP queda marcada y reportada a la red de Vidal, y al insistir la ruta le devuelve un 404. Con puerta secreta para tu login real, lista blanca manual y cuarentena de red. Gratis con licencia FREE opcional.
- * Version:           0.7.5
+ * Version:           0.7.6
  * Author:            Vidal Digital Miami
  * Author URI:        https://vidaldigitalmiami.com
  * License:           GPL-2.0-or-later
@@ -17,7 +17,7 @@ if (!defined('ABSPATH')) {
     exit;
 }
 
-define('VIDASEDE_VERSION', '0.7.5');
+define('VIDASEDE_VERSION', '0.7.6');
 
 require_once __DIR__ . '/includes/vidal-contador.php';
 // El actualizador del canal propio es la UNICA pieza que el paquete de
@@ -200,12 +200,72 @@ function vidasede_registro_automatico()
     delete_option('vidal_contador_aviso_ts_vidal-security-decoy');
 }
 register_activation_hook(__FILE__, 'vidasede_registro_automatico');
+
+// 0.7.6: re-registro tras una ACTUALIZACION, conducido tambien
+// desde este archivo por la misma razon que el registro: la copia
+// del modulo que gane la carrera puede ser vieja y no saber nada de
+// esto. Si la opcion guarda licencia pero su version difiere de la
+// que corre — o es de la era 0.6.x y ni siquiera guarda version —
+// se llama a /activar: la central reutiliza el registro del sitio,
+// rota la licencia y la devuelve, y la opcion queda con la version
+// al dia. Sin este paso, Hanoi figuro en la central como 0.6.16
+// durante dias llevando la 0.7.5 (y la 0.7.6) instalada. Si la
+// central no responde, no se toca nada y se reintenta en el
+// siguiente admin_init.
+function vidasede_re_registrar()
+{
+    $central = (class_exists('Vidal_Contador') && defined('Vidal_Contador::CENTRAL'))
+        ? Vidal_Contador::CENTRAL
+        : 'https://v8.vidalbooking.com/flow/contador';
+    $resp = wp_remote_post($central . '/activar', array(
+        'timeout'  => 4,
+        'blocking' => true,
+        'headers'  => array('Content-Type' => 'application/json'),
+        'body'     => wp_json_encode(array(
+            'plugin'  => 'vidal-security-decoy',
+            'sitio'   => home_url(),
+            'version' => VIDASEDE_VERSION,
+        )),
+    ));
+    if (is_wp_error($resp)) {
+        return;
+    }
+    $res = json_decode(wp_remote_retrieve_body($resp), true);
+    if (!is_array($res) || empty($res['ok'])) {
+        return;
+    }
+    $guardar = array(
+        'id'       => isset($res['id']) ? $res['id'] : '',
+        'activada' => time(),
+        'plan'     => (isset($res['plan']) && $res['plan'] === 'pro') ? 'pro' : 'free',
+        'version'  => VIDASEDE_VERSION,
+    );
+    if (!empty($res['licencia'])) {
+        $guardar['licencia'] = $res['licencia'];
+    } else {
+        // La central no reenvia licencia: se conserva la guardada.
+        $prev = get_option('vidal_contador_vidal-security-decoy', array());
+        if (is_array($prev) && !empty($prev['licencia'])) {
+            $guardar['licencia'] = $prev['licencia'];
+            $guardar['id'] = isset($prev['id']) ? $prev['id'] : $guardar['id'];
+        }
+    }
+    update_option('vidal_contador_vidal-security-decoy', $guardar, false);
+    delete_transient('vidal_contador_aviso_vidal-security-decoy');
+    delete_option('vidal_contador_aviso_ts_vidal-security-decoy');
+}
 add_action('admin_init', function () {
     if (!current_user_can('activate_plugins')) {
         return;
     }
     $d = get_option('vidal_contador_vidal-security-decoy', array());
     if (is_array($d) && !empty($d['licencia'])) {
+        // 0.7.6: hay licencia pero la version guardada no es la que
+        // corre (o no hay version guardada): re-registro (ver arriba).
+        $guardada = isset($d['version']) ? (string) $d['version'] : '';
+        if ($guardada !== VIDASEDE_VERSION) {
+            vidasede_re_registrar();
+        }
         return;
     }
     $ultimo = (int) get_option('vidal_contador_auto_ts_vidal-security-decoy', 0);
