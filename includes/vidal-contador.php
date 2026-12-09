@@ -17,6 +17,18 @@
  * y latido y el metodo plan() (Decoy 0.5.0). Esta copia es la canonica:
  * todos los plugins Vidal deben llevar ESTE mismo archivo.
  *
+ * Cambios 2026-12-09 (publicados primero en Decoy 0.7.5; el resto
+ * de plugins Vidal los recibe con su siguiente version):
+ *  - latido(): si la central RECHAZA el latido (licencia que ya no
+ *    casa con el registro), el modulo ya no lo ignora en silencio:
+ *    borra las credenciales locales y se re-registra solo. La central
+ *    (arreglo del mismo dia) responde a la re-activacion con una
+ *    licencia nueva para el mismo registro, y la instalacion se cura.
+ *  - La version del plugin se guarda en la opcion local y, si el
+ *    plugin se ACTUALIZO, un latido diario (como mucho) pone la
+ *    version de la central al dia sin esperar al latido semanal:
+ *    el registro ya no sale congelado tras una actualizacion.
+ *
  * Uso en el plugin anfitrion (archivo principal):
  *   require_once __DIR__ . '/includes/vidal-contador.php';
  *   Vidal_Contador::registrar('mi-plugin', MI_VERSION, __FILE__, 'Mi Plugin');
@@ -81,11 +93,21 @@ class Vidal_Contador
                 return;
             }
             $d = self::datos($slug);
+            $ultimo = (int) get_option('vidal_contador_auto_ts_' . $slug, 0);
+            $toca = time() - $ultimo > DAY_IN_SECONDS;
             if (!empty($d['licencia'])) {
+                // 2026-12-09: con licencia valida pero VERSION distinta
+                // de la guardada (el plugin se actualizo), un latido al
+                // dia pone la version de la central al dia en vez de
+                // esperar al latido semanal.
+                $cfg = isset(self::$plugins[$slug]) ? self::$plugins[$slug] : array('version' => '');
+                if ($toca && isset($d['version']) && $d['version'] !== $cfg['version']) {
+                    update_option('vidal_contador_auto_ts_' . $slug, time(), false);
+                    self::latido($slug);
+                }
                 return;
             }
-            $ultimo = (int) get_option('vidal_contador_auto_ts_' . $slug, 0);
-            if (time() - $ultimo > DAY_IN_SECONDS) {
+            if ($toca) {
                 update_option('vidal_contador_auto_ts_' . $slug, time(), false);
                 self::autoactivar($slug);
             }
@@ -160,6 +182,10 @@ class Vidal_Contador
             'id'       => isset($res['id']) ? $res['id'] : '',
             'activada' => time(),
             'plan'     => (isset($res['plan']) && $res['plan'] === 'pro') ? 'pro' : 'free',
+            // 2026-12-09: la version con la que se hablo con la central
+            // queda guardada para detectar actualizaciones (ver el
+            // gestor de admin_init y latido()).
+            'version'  => isset(self::$plugins[$slug]) ? self::$plugins[$slug]['version'] : '',
         );
         if (!empty($res['licencia'])) {
             $guardar['licencia'] = $res['licencia'];
@@ -232,13 +258,42 @@ class Vidal_Contador
             'licencia' => $d['licencia'],
             'version'  => $cfg['version'],
         ), true);
+        if (is_array($res) && empty($res['ok'])) {
+            // 2026-12-09: la central RESPONDIO y rechazo el latido (la
+            // licencia ya no casa con su registro: reinstalacion,
+            // registro recreado en la central...). Antes el modulo lo
+            // ignoraba en silencio y la instalacion quedaba congelada
+            // para siempre. Ahora se borran las credenciales locales y
+            // se re-registra: la central responde a la re-activacion
+            // con una licencia nueva para el mismo registro (arreglo de
+            // la central del 2026-12-09) y la instalacion se cura sola.
+            // Ojo: si la central no responde (red caida, $res null),
+            // no se toca nada: se reintenta en el siguiente latido.
+            unset($d['id'], $d['licencia']);
+            update_option(self::opcion($slug), $d, false);
+            self::autoactivar($slug);
+            return;
+        }
+        if (!is_array($res)) {
+            return;
+        }
         // La central manda el plan vigente (free|pro): si cambio (una
         // compra, el paquete con VSAI), el sitio lo aprende en el latido.
-        if (is_array($res) && isset($res['plan']) && in_array($res['plan'], array('free', 'pro'), true)) {
-            if (($d['plan'] ?? 'free') !== $res['plan']) {
-                $d['plan'] = $res['plan'];
-                update_option(self::opcion($slug), $d, false);
-            }
+        $cambio = false;
+        if (isset($res['plan']) && in_array($res['plan'], array('free', 'pro'), true)
+            && ($d['plan'] ?? 'free') !== $res['plan']) {
+            $d['plan'] = $res['plan'];
+            $cambio = true;
+        }
+        // 2026-12-09: la version confirmada por la central queda
+        // guardada; si difiere de la del plugin, hay actualizacion
+        // que refrescar (ver el gestor de admin_init).
+        if (($d['version'] ?? '') !== $cfg['version']) {
+            $d['version'] = $cfg['version'];
+            $cambio = true;
+        }
+        if ($cambio) {
+            update_option(self::opcion($slug), $d, false);
         }
     }
 
