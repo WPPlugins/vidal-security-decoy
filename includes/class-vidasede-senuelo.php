@@ -44,7 +44,9 @@
  * mensaje diga lo que diga el atacante. Una sesión real jamás ve
  * esta pantalla (si estás dentro, la ruta ni se intercepta) y una IP
  * bendecida (lista blanca) no se marca ni se bloquea aquí, igual que
- * en la trampa. Apagado por defecto.
+ * en la trampa. Siempre activo desde la 0.7.4: no hay ajuste que lo
+ * apague (la única excepción sigue siendo multisite, donde la red
+ * comparte rutas).
  */
 
 if (!defined('ABSPATH')) {
@@ -120,18 +122,12 @@ class VIDASEDE_Senuelo
         if (function_exists('is_multisite') && is_multisite()) {
             return false;
         }
-        // 0.7.3: el Login 404 nace ENCENDIDO (decision de Juan,
-        // 2026-12-08: «automatico tambien el login 404»). Si la
-        // opcion no existe, el sitio nunca guardo ajustes: vale ON.
-        // Si existe, manda lo guardado: quien lo apago en Ajustes
-        // lo sigue teniendo apagado tras actualizar.
-        $v = get_option(self::OPT_ACTIVO, null);
-        if ($v === null) {
-            $v = 1;
-        }
-        if (!(int) $v) {
-            return false;
-        }
+        // 0.7.4: el Login 404 va SIEMPRE activo (orden de Juan,
+        // 2026-12-09: «deberia ir por defecto no para si o no»).
+        // No hay opcion que lo apague: cualquier valor viejo
+        // guardado de vidasede_senuelo_activo se ignora, incluido
+        // un «off» de versiones anteriores. Lo unico que puede
+        // dejar la ruta sin servir es una ruta invalida.
         return self::ruta_valida(self::ruta());
     }
 

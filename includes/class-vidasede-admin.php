@@ -68,15 +68,15 @@ class VIDASEDE_Admin
             // valida antes de guardar nada, igual que el slug de la
             // puerta. Un error suyo manda sobre el «ok» genérico,
             // pero no tapa el mensaje de la puerta si esta ya habló.
+            // 0.7.4: ya no hay interruptor — el Login 404 va siempre
+            // activo; aquí solo se guarda su ruta.
             if (isset($_POST['vidasede_senuelo_present'])) {
                 $ruta = VIDASEDE_Senuelo::sanear_ruta(isset($_POST['vidasede_senuelo_ruta']) ? (string) wp_unslash($_POST['vidasede_senuelo_ruta']) : '');
-                $quiere_ls = !empty($_POST['vidasede_senuelo_activo']);
-                if ($quiere_ls && !VIDASEDE_Senuelo::ruta_valida($ruta)) {
+                if (!VIDASEDE_Senuelo::ruta_valida($ruta)) {
                     $msg = 'senuelo_error';
                 } else {
                     update_option(VIDASEDE_Senuelo::OPT_RUTA, $ruta, false);
-                    update_option(VIDASEDE_Senuelo::OPT_ACTIVO, $quiere_ls ? 1 : 0, false);
-                    if ($quiere_ls && $msg === 'ok') {
+                    if ($msg === 'ok') {
                         $msg = 'senuelo_ok';
                     }
                 }
@@ -233,7 +233,7 @@ class VIDASEDE_Admin
         $l[] = 'ips_marcadas: ' . count(VIDASEDE_Store::ips_marcadas());
         $l[] = 'modo_escudo: ' . ((int) get_option('vidasede_escudo', 0) ? 'activado' : 'desactivado');
         $l[] = 'puerta_secreta: ' . $puerta;
-        $l[] = 'login_senuelo: ' . ((int) get_option(VIDASEDE_Senuelo::OPT_ACTIVO, 1) ? VIDASEDE_Senuelo::ruta() : 'desactivado');
+        $l[] = 'login_senuelo: ' . (VIDASEDE_Senuelo::activa() ? VIDASEDE_Senuelo::ruta() . ' (siempre activo)' : 'sin servir (ruta invalida o multisite)');
         $l[] = 'lista_blanca_manual: ' . count(VIDASEDE_Store::lista_blanca_manual()) . ' entrada(s)';
         $l[] = 'eventos_registrados: ' . VIDASEDE_Store::contar_eventos();
         $l[] = '';
@@ -817,7 +817,7 @@ class VIDASEDE_Admin
         if ($vista === 'ajustes') {
         $ls_on = VIDASEDE_Senuelo::activa();
         echo '<div class="card" style="max-width:860px;padding:16px 20px;">'
-            . '<h2 style="margin-top:0;">🎣 Login 404 ' . ($ls_on ? '— <span style="color:#008a20;">ACTIVO</span>' : '— apagado') . '</h2>';
+            . '<h2 style="margin-top:0;">🎣 Login 404 ' . ($ls_on ? '— <span style="color:#008a20;">ACTIVO</span>' : '— sin servir') . '</h2>';
         echo '<p style="color:#666;margin-top:-8px;">El login que no lleva a nada.</p>';
         if (function_exists('is_multisite') && is_multisite()) {
             echo '<p>Este sitio es una red multisite: el Login 404 no se activa ahí, porque la red comparte rutas. La trampa por IP sigue funcionando.</p>';
@@ -826,7 +826,7 @@ class VIDASEDE_Admin
                 . '<p><strong>🎣 Login 404:</strong> <a href="' . esc_url(VIDASEDE_Senuelo::url()) . '" target="_blank" rel="noopener">' . esc_html(VIDASEDE_Senuelo::url()) . '</a></p>'
                 . '<p>Es un login normal, como el de WordPress de toda la vida — pero detrás <strong>no hay nada</strong>: no autentica contra ninguna cuenta y jamás da acceso. Todo intento falla con el error genérico. Y la regla es dura: <strong>desde el primer intento</strong>, la IP queda marcada como fuerza bruta y el intento viaja a la central <strong>con todo lo que el atacante envió</strong>: usuario y contraseña probados tal cual, el cuerpo entero del formulario, sus cabeceras y cookies, y si su navegador ejecuta JavaScript, también su idioma y su zona horaria. Al llegar a <strong>' . esc_html((string) $umbral) . ' intentos</strong> en 10 minutos (el umbral de aquí abajo), la ruta pasa a devolverle un <strong>404</strong>: para esa IP, la pantalla «no existe». Tu login real no se mueve de donde está y tus sesiones reales nunca ven esta pantalla.</p>';
         } else {
-            echo '<p>Una segunda puerta, falsa de arriba abajo: una pantalla de login normal en una dirección que tú eliges (por defecto <code>' . esc_html(home_url('/' . VIDASEDE_Senuelo::ruta())) . '</code>), para los robots que rastrean la web buscando «login.php» y otras puertas típicas. No toca tu login real: detrás <strong>no hay nada</strong> y ningún intento puede entrar jamás. Desde el <strong>primer intento</strong>, la IP queda marcada como fuerza bruta y reportada a la red; al superar el umbral de fallos, la ruta le responde <strong>404</strong>, como si el archivo no existiera. Actívalo en los ajustes de aquí abajo y elige su ruta.</p>';
+            echo '<p>El Login 404 va <strong>siempre activo</strong> y no se puede apagar — pero la ruta guardada ahora mismo no es válida, así que la pantalla no se está sirviendo. Corrige la ruta en los ajustes de aquí abajo (por defecto <code>' . esc_html(home_url('/' . VIDASEDE_Senuelo::RUTA_DEF)) . '</code>) y volverá a servir al guardar.</p>';
         }
         echo '</div>';
         }
@@ -963,7 +963,7 @@ class VIDASEDE_Admin
             . '<tr><th>Reportar a la red</th><td><label><input type="checkbox" name="vidasede_reportar" value="1"' . checked(1, (int) get_option('vidasede_reportar', 1), false) . '> Enviar los eventos de la trampa (IP, rutas y metadatos del intento, nunca contraseñas) a la central de Vidal (requiere licencia FREE activa)</label></td></tr>'
             . '<tr><th>Puerta secreta</th><td><input type="hidden" name="vidasede_puerta_present" value="1"><label><input type="checkbox" name="vidasede_puerta_activa" value="1"' . checked(1, (int) get_option(VIDASEDE_Door::OPT_ACTIVA, 0), false) . '> Mover mi login real a una dirección secreta y dejar el login falso en wp-login.php</label></td></tr>'
             . '<tr><th>Mi slug secreto</th><td>' . esc_html(home_url('/')) . '<input type="text" name="vidasede_puerta_slug" value="' . esc_attr(VIDASEDE_Door::slug()) . '" placeholder="' . esc_attr('acceso-' . VIDASEDE_Store::codigo('puerta')) . '" size="28"> <span class="description">minúsculas, números y guiones; 3–48 caracteres. Ej.: la casa, un apodo, algo que solo tú sepas — no el nombre del sitio.</span></td></tr>'
-            . '<tr><th>Login 404</th><td><input type="hidden" name="vidasede_senuelo_present" value="1"><label><input type="checkbox" name="vidasede_senuelo_activo" value="1"' . checked(1, (int) get_option(VIDASEDE_Senuelo::OPT_ACTIVO, 1), false) . '> Servir una pantalla de login falsa en su propia ruta (detrás no hay nada: ningún intento entra nunca). Viene encendido por defecto desde la 0.7.3; desmárcalo y guarda solo si quieres apagarlo</label></td></tr>'
+            . '<tr><th>Login 404</th><td><input type="hidden" name="vidasede_senuelo_present" value="1"><strong>Activo</strong> — pantalla de login falsa en su propia ruta (detrás no hay nada: ningún intento entra nunca). Siempre activo desde la 0.7.4: no se puede apagar; solo puedes cambiar su ruta aquí abajo.</td></tr>'
             . '<tr><th>Ruta del Login 404</th><td>' . esc_html(home_url('/')) . '<input type="text" name="vidasede_senuelo_ruta" value="' . esc_attr(VIDASEDE_Senuelo::ruta()) . '" placeholder="login.php" size="28"> <span class="description">minúsculas, números y guiones, con o sin «.php»; 3–48 caracteres. Desde el primer intento la IP queda marcada y reportada; al llegar al umbral de fallos de arriba, la ruta le devuelve un 404.</span></td></tr>'
             . '<tr><th>Lista blanca manual</th><td><textarea name="vidasede_lista_blanca" rows="4" cols="40" placeholder="140.248.44.1&#10;140.248.44.0/24">' . esc_textarea(implode("\n", VIDASEDE_Store::lista_blanca_manual())) . '</textarea><br><span class="description">Una por línea: una IP exacta o un rango CIDR (IPv4 o IPv6). Es <strong>permanente</strong> y manda sobre todo — también sobre la cuarentena de la red: desde estas direcciones los intentos se anotan en el registro, pero la IP no se marca ni se bloquea (en el Login 404, sin marca y sin escalada al 404). La bendición automática de 24 horas al entrar con tu contraseña sigue existiendo en paralelo. Las líneas que no sean una IP ni un CIDR válido se rechazan al guardar y se te avisa cuáles fueron.</span></td></tr>'
             . '<tr><th>Alertas por correo ' . ($pro ? '' : '(Pro)') . '</th><td><label><input type="checkbox" name="vidasede_alertas" value="1"' . checked(1, (int) get_option('vidasede_alertas', 1), false) . ($pro ? '' : ' disabled') . '> Avisarme al correo cuando un canario cante o una IP caiga en la trampa (máx. 1 por tipo y hora)</label></td></tr>'
