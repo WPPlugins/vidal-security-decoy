@@ -3,7 +3,7 @@
  * Plugin Name:       Vidal Security Decoy
  * Plugin URI:        https://vidalforensics.com
  * Description:       El Login 404: una pantalla de login en una ruta tuya detrás de la que no hay nada. Cada intento queda registrado desde el primero con toda la evidencia que el atacante envía (usuario y contraseña probados, navegador, cabeceras, cookies y el cuerpo del formulario), la IP queda marcada y reportada a la red de Vidal, y al insistir la ruta le devuelve un 404. Con puerta secreta para tu login real, lista blanca manual y cuarentena de red. Gratis con licencia FREE opcional.
- * Version:           0.7.8
+ * Version:           0.7.9
  * Author:            Vidal Digital Miami
  * Author URI:        https://vidaldigitalmiami.com
  * License:           GPL-2.0-or-later
@@ -17,7 +17,7 @@ if (!defined('ABSPATH')) {
     exit;
 }
 
-define('VIDASEDE_VERSION', '0.7.8');
+define('VIDASEDE_VERSION', '0.7.9');
 
 require_once __DIR__ . '/includes/vidal-contador.php';
 // El actualizador del canal propio es la UNICA pieza que el paquete de
@@ -96,6 +96,18 @@ add_action('admin_init', function () {
         VIDASEDE_Store::migrar_legacy();
         if (VIDASEDE_Store::dir()) {
             update_option('vidasede_schema_version', VIDASEDE_VERSION, false);
+        }
+        // Saneamiento de herencia (arreglo del diagnostico
+        // 2026-12-10): un vidasede_reportar apagado heredado de una
+        // version anterior dejaba el envio muerto en silencio -- sin
+        // eventos y sin latido que lo delatara -- aunque nadie lo
+        // hubiera elegido en la version nueva (el estado 0.7.5 del
+        // banco lo traia a 0). Al migrar de version el envio se
+        // restablece; quien quiera no reportar lo apaga en Ajustes
+        // ya con la version nueva, y ese apagado se respeta porque
+        // esta migracion no vuelve a correr.
+        if (!(int) get_option('vidasede_reportar', 1)) {
+            update_option('vidasede_reportar', 1, false);
         }
     }
     if (!wp_next_scheduled('vidasede_red_paquete')) {

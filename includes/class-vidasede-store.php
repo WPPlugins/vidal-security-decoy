@@ -67,18 +67,106 @@ class VIDASEDE_Store
      * ya hay datos cifrados y la clave no es valida, devuelve false:
      * jamas se genera otra encima (eso destruiria la evidencia).
      */
+    private static $rescate_hecho = false;
+
+    /**
+     * Rescate de almacen huerfano (arreglo del diagnostico 2026-12-10).
+     *
+     * Si los ficheros de datos existen cifrados pero la clave vigente
+     * no abre NI UNO, esas evidencias son ilegibles para siempre y,
+     * dejadas en su sitio, condenan al sensor a no registrar ni
+     * encolar nunca mas: la desinstalacion borra la clave pero
+     * conserva los ficheros por defecto, asi que borrar y reinstalar
+     * bastaba para enmudecer el plugin conservando intacta la puerta.
+     * Aqui se apartan con sufijo .huerfano-<ts> -- no se borra nada --
+     * y el almacen renace con la clave vigente para seguir cazando.
+     */
+    private static function rescatar_huerfanos($dir)
+    {
+        if (self::$rescate_hecho || !$dir) {
+            return;
+        }
+        self::$rescate_hecho = true;
+        $ts = gmdate('YmdHis');
+        $nombres = array('marcas.json', 'cola.json', 'trafico.json',
+            'eventos.jsonl', 'eventos.jsonl.1', 'eventos.jsonl.2', 'eventos.jsonl.3',
+            'trafico-delta.jsonl');
+        $apartados = 0;
+        foreach ($nombres as $name) {
+            foreach (array($name, $name . '.php') as $variante) {
+                $src = $dir . '/' . $variante;
+                if (!is_file($src)) {
+                    continue;
+                }
+                $dest = (substr($variante, -4) === '.php')
+                    ? substr($variante, 0, -4) . '.huerfano-' . $ts . '.php'
+                    : $variante . '.huerfano-' . $ts;
+                if (@rename($src, $dir . '/' . $dest)) {
+                    $apartados++;
+                }
+            }
+        }
+        if ($apartados) {
+            // La causa del error de E/S ya no existe: escribir de
+            // nuevo es seguro (las evidencias ilegibles quedaron
+            // apartadas, no sobrescritas).
+            self::$io_error = false;
+            set_transient('vidasede_storage_error',
+                'Se apartaron ' . $apartados . ' ficheros de evidencia ilegibles (la clave del almacenamiento no coincidia; quedaron como .huerfano-* en el almacen, sin borrar nada) y el registro se reanudo con la clave actual.',
+                DAY_IN_SECONDS);
+        }
+    }
+
+    /** Abre esta clave al menos un fichero de datos cifrado del directorio? */
+    private static function clave_abre_algo($dir, $keybin)
+    {
+        foreach (array('marcas.json', 'cola.json', 'trafico.json') as $name) {
+            $p = self::protegida($dir . '/' . $name);
+            if (!is_file($p)) {
+                continue;
+            }
+            $raw = trim(self::sin_guarda((string) @file_get_contents($p)));
+            if ($raw === '' || json_decode($raw, true) !== null) {
+                continue; // Vacio o en claro: no prueba nada contra la clave.
+            }
+            $bin = base64_decode($raw, true);
+            if ($bin === false || strlen($bin) < 28) {
+                continue;
+            }
+            $plain = openssl_decrypt(substr($bin, 28), 'aes-256-gcm', $keybin, OPENSSL_RAW_DATA,
+                substr($bin, 0, 12), substr($bin, 12, 16), 'vidasede-v1');
+            if ($plain !== false) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private static function clave()
     {
         $key = get_option('vidasede_storage_key', '');
         if (is_string($key) && strlen($key) === 64 && ctype_xdigit($key)) {
-            return hex2bin($key);
+            $bin = hex2bin($key);
+            $dir = self::$dir;
+            // Arreglo 2026-12-10: una clave con formato valido pero
+            // desincronizada del almacen (no abre ningun fichero)
+            // dejaba la cola ilegible para siempre: cada encolar
+            // moria al leerla y el error de E/S vetaba la escritura.
+            // Si hay datos cifrados y ninguno abre, se rescata.
+            if ($dir && self::hay_cifrado($dir) && !self::clave_abre_algo($dir, $bin)) {
+                self::rescatar_huerfanos($dir);
+            }
+            return $bin;
         }
         if ($key !== '' && $key !== false) {
             return false; // Hay una clave corrupta: no tocarla.
         }
         $dir = self::$dir;
         if ($dir && self::hay_cifrado($dir)) {
-            return false; // Datos cifrados sin su clave: fallo cerrado.
+            // Arreglo 2026-12-10: antes esto era un fallo cerrado
+            // perpetuo (borrar + reinstalar = sensor mudo). Ahora se
+            // apartan las evidencias huerfanas y nace una clave nueva.
+            self::rescatar_huerfanos($dir);
         }
         $candidate = bin2hex(random_bytes(32));
         add_option('vidasede_storage_key', $candidate, '', false);

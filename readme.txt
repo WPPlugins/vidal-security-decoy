@@ -4,7 +4,7 @@ Tags: security, honeypot, decoy, login, deception
 Requires at least: 5.8
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 0.7.8
+Stable tag: 0.7.9
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -122,6 +122,10 @@ This service is provided by Vidal Digital Miami. Terms of service: https://v8.vi
 The "Open a support ticket" button in the plugin panel opens https://vidalforensics.com/decoy-support.html in your browser with the site URL, the plugin version and the form language prefilled. This happens only when you click the button; nothing is sent in the background.
 
 == Changelog ==
+
+= 0.7.9 =
+* Arreglo: reinstalar el plugin ya no lo deja mudo. La desinstalación borra la clave del almacén pero conserva por defecto los ficheros de evidencia cifrados; al reactivar, el registro encontraba datos que su clave ya no podía abrir y fallaba en cerrado para siempre: la puerta seguía atrapando, pero no se registraba, no se encolaba ni se enviaba nada, y sin ningún error visible. Ahora, si la clave vigente no abre ningún fichero cifrado del almacén, esas evidencias se apartan sin borrar nada (quedan renombradas con el sufijo «.huerfano» y la fecha dentro del propio almacén), el registro renace con la clave actual y el panel muestra un aviso explicando el rescate. Borrar y reinstalar vuelve a ser lo que debe ser: el sensor sigue cazando desde el primer intento.
+* Arreglo: un «reportar a la red» apagado heredado de una versión anterior ya no sobrevive a la actualización. Al migrar de versión, el envío se restablece; quien quiera no reportar lo apaga en Ajustes ya con la versión nueva, y ese apagado se respeta porque la migración no vuelve a correr. Antes, un sitio que hubiera quedado con esa opción a 0 en una versión vieja dejaba de enviar eventos y latidos en silencio tras actualizar, indistinguible de un sitio muerto.
 
 = 0.7.8 =
 * Nuevo: el teatro de las puertas falsas. El Login 404 y el login falso de wp-login.php (con la puerta secreta activa) dejan de responder siempre igual: ahora representan el comportamiento de un sitio con un plugin de seguridad de verdad, con un estado guardado por IP+usuario del que derivan todas las respuestas. Tras 3–5 fallos (el umbral exacto varía por atacante, de forma estable), la «cuenta» queda bloqueada de 10 a 30 minutos y durante el bloqueo toda respuesta es el aviso de bloqueo; algunas «personalidades» del sitio falso piden además un código de verificación «enviado por correo» que nunca valida nada (el tercer código incorrecto impone el bloqueo) y otras anuncian que la contraseña ha caducado y derivan al flujo de restablecimiento falso; de cuando en cuando la puerta responde un 503 creíble de servidor ocupado que ni siquiera cuenta como fallo. El 404 que antes llegaba al superar el umbral de la ventana ahora es la escalada final: solo tras tres ciclos completos de bloqueo la ruta «deja de existir» para esa IP. La variedad es entre atacantes; para cada IP+usuario el comportamiento es coherente dentro de su ventana, sin contradicciones.
