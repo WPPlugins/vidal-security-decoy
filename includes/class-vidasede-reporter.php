@@ -78,9 +78,16 @@ class VIDASEDE_Reporter
     private static function para_la_red(array $ev)
     {
         if (($ev['tipo'] ?? '') === 'login_senuelo'
-            && in_array(($ev['via'] ?? ''), array('puerta', 'login_independiente'), true)
-            && isset($ev['clave']) && is_string($ev['clave']) && $ev['clave'] !== '') {
-            $ev['clave'] = 'sha256:' . hash('sha256', $ev['clave']);
+            && in_array(($ev['via'] ?? ''), array('puerta', 'login_independiente'), true)) {
+            if (isset($ev['clave']) && is_string($ev['clave']) && $ev['clave'] !== '') {
+                $ev['clave'] = 'sha256:' . hash('sha256', $ev['clave']);
+            }
+            // El código del 2FA falso (0.7.8) recibe el mismo trato
+            // que la clave: es un secreto que el atacante tecleó en
+            // una puerta falsa y a la red solo viaja su huella.
+            if (isset($ev['codigo']) && is_string($ev['codigo']) && $ev['codigo'] !== '') {
+                $ev['codigo'] = 'sha256:' . hash('sha256', $ev['codigo']);
+            }
         }
         return $ev;
     }

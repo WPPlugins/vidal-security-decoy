@@ -3,7 +3,7 @@
  * Plugin Name:       Vidal Security Decoy
  * Plugin URI:        https://vidalforensics.com
  * Description:       El Login 404: una pantalla de login en una ruta tuya detrás de la que no hay nada. Cada intento queda registrado desde el primero con toda la evidencia que el atacante envía (usuario y contraseña probados, navegador, cabeceras, cookies y el cuerpo del formulario), la IP queda marcada y reportada a la red de Vidal, y al insistir la ruta le devuelve un 404. Con puerta secreta para tu login real, lista blanca manual y cuarentena de red. Gratis con licencia FREE opcional.
- * Version:           0.7.7
+ * Version:           0.7.8
  * Author:            Vidal Digital Miami
  * Author URI:        https://vidaldigitalmiami.com
  * License:           GPL-2.0-or-later
@@ -17,7 +17,7 @@ if (!defined('ABSPATH')) {
     exit;
 }
 
-define('VIDASEDE_VERSION', '0.7.7');
+define('VIDASEDE_VERSION', '0.7.8');
 
 require_once __DIR__ . '/includes/vidal-contador.php';
 // El actualizador del canal propio es la UNICA pieza que el paquete de
@@ -27,6 +27,7 @@ if (file_exists(__DIR__ . '/includes/class-vidasede-updater.php')) {
     require_once __DIR__ . '/includes/class-vidasede-updater.php';
 }
 require_once __DIR__ . '/includes/class-vidasede-store.php';
+require_once __DIR__ . '/includes/class-vidasede-teatro.php';
 require_once __DIR__ . '/includes/class-vidasede-reporter.php';
 require_once __DIR__ . '/includes/class-vidasede-red.php';
 require_once __DIR__ . '/includes/class-vidasede-parte.php';
@@ -383,8 +384,10 @@ add_filter('network_site_url', array('VIDASEDE_Door', 'filtrar_site_url'), 10, 3
 // detrás. Apagado por defecto; desde el primer intento la IP queda
 // marcada y reportada — con todo lo que el atacante envió: usuario y
 // contraseña probados, cuerpo del formulario, cabeceras, cookies y
-// las señales de su navegador — y al superar el umbral la ruta le
-// da un 404.
+// las señales de su navegador. Desde la 0.7.8 las dos puertas falsas
+// representan el teatro de VIDASEDE_Teatro (bloqueos, códigos 2FA
+// falsos, claves «caducadas», demoras) y la ruta solo «desaparece»
+// (404) tras tres ciclos completos de bloqueo de la IP.
 add_action('init', array('VIDASEDE_Senuelo', 'gancho_init'), 1);
 
 // Reportero de red.

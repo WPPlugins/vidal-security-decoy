@@ -14,8 +14,12 @@
  *    sesion real ve una pantalla de login sin nada detrás, con la
  *    misma doctrina del Login 404 — ningún intento entra jamás, cada
  *    intento queda registrado (evento «login_senuelo», vía «puerta»)
- *    y la IP queda marcada desde el primero; al superar el umbral,
- *    la puerta clásica le devuelve un 404. Desde la 0.7.0 ya no hay
+ *    y la IP queda marcada desde el primero. Desde la 0.7.8 la
+ *    respuesta la dirige el teatro (VIDASEDE_Teatro, compartido con
+ *    el Login 404): bloqueos temporales por usuario+IP, códigos de
+ *    verificación falsos, claves «caducadas», 503 ocasionales y
+ *    demoras crecientes; el 404 de antes solo llega tras tres
+ *    ciclos completos de bloqueo de la IP. Desde la 0.7.0 ya no hay
  *    espejismo al que desviar a nadie: detrás de la pantalla falsa
  *    no hay ningún panel, falso o verdadero.
  *  - DIFERENCIA con el Login 404 (0.7.7, variante prudente): la
@@ -394,10 +398,18 @@ class VIDASEDE_Door
 
         if ($accion === 'lostpassword' || $accion === 'retrievepassword') {
             if ($metodo === 'POST') {
+                // El restablecimiento falso también es un paso de la
+                // obra (0.7.8): tarda lo suyo, como todo en esta puerta.
+                $demora = 0.0;
+                $ip_o = VIDASEDE_Store::ip();
+                if ($ip_o === '' || !VIDASEDE_Store::en_blanca($ip_o)) {
+                    $demora = VIDASEDE_Teatro::demora_para(1);
+                }
                 VIDASEDE_Store::registrar('login_senuelo_olvido', array_merge(
-                    array('via' => 'puerta'),
+                    array('via' => 'puerta', 'demora_s' => $demora),
                     VIDASEDE_Store::captura_peticion()
                 ));
+                VIDASEDE_Teatro::dormir($demora);
                 self::pagina_olvido_enviado();
             }
             self::pagina_olvido();
@@ -412,29 +424,44 @@ class VIDASEDE_Door
             self::procesar_intento_puerta();
         }
 
+        // La escalada del teatro (0.7.8): para una IP que ya quemó
+        // tres ciclos de bloqueo, esta ruta «no existe» — también
+        // en las vistas, igual que en el Login 404.
+        $ip_v = VIDASEDE_Store::ip();
+        $blanca_v = $ip_v !== '' && VIDASEDE_Store::en_blanca($ip_v);
+        if ($ip_v !== '' && !$blanca_v && VIDASEDE_Teatro::ip_en_404($ip_v)) {
+            self::servir_404();
+        }
+
         self::registrar_vista();
+        if (!$blanca_v) {
+            VIDASEDE_Teatro::dormir(VIDASEDE_Teatro::demora_vista());
+        }
         self::pagina_login(false);
         exit;
     }
 
-    /** El mismo umbral de la trampa (ajuste único del dueño). */
-    private static function umbral()
-    {
-        $u = (int) get_option('vidasede_umbral', 5);
-        return max(2, min(20, $u));
-    }
-
     /**
      * Un intento contra el login falso de la puerta clásica (0.7.0;
-     * captura de clave desde 0.7.7): la misma doctrina del Login
-     * 404 — evento «login_senuelo» con vía «puerta», marca desde el
-     * primer intento y 404 al superar el umbral — con la variante
+     * captura de clave desde 0.7.7; teatro desde 0.7.8): la misma
+     * doctrina del Login 404 — evento «login_senuelo» con vía
+     * «puerta» y marca desde el primer intento — con la variante
      * prudente: la contraseña probada se guarda en claro en el
      * campo «clave» SOLO en el registro local cifrado; la copia
      * que viaja a la central lleva en su lugar la huella sha256
      * (la sustitución la hace VIDASEDE_Reporter al encolar). El
      * cuerpo del formulario viaja sin el campo de la contraseña:
      * la clave ya va en «clave» y no se duplica.
+     *
+     * Desde la 0.7.8 la respuesta la decide VIDASEDE_Teatro con el
+     * estado por IP+usuario: error genérico, bloqueo temporal,
+     * código de verificación falso (el envío trae el campo
+     * «vidasede_codigo» y nunca valida), clave «caducada» o un 503
+     * ocasional — y el 404 solo tras tres ciclos de bloqueo. El
+     * evento anota la respuesta servida («respuesta»), la demora
+     * aplicada («demora_s») y la foto del estado («estado»); la
+     * demora se duerme DESPUÉS de registrar y antes de pintar la
+     * pantalla, para que el evento exista aunque el atacante corte.
      * Nunca hay éxito posible.
      */
     private static function procesar_intento_puerta()
@@ -443,6 +470,7 @@ class VIDASEDE_Door
         $en_blanca = $ip !== '' && VIDASEDE_Store::en_blanca($ip);
         $u = isset($_POST['log']) ? sanitize_user((string) wp_unslash($_POST['log'])) : '';
         $pw = isset($_POST['pwd']) ? (string) wp_unslash($_POST['pwd']) : '';
+        $es_codigo = isset($_POST['vidasede_codigo']);
 
         $clave_contador = 'vidasede_dp_' . md5($ip);
         $lista = get_transient($clave_contador);
@@ -458,8 +486,10 @@ class VIDASEDE_Door
         }
         $n = count($lista);
 
+        $decision = VIDASEDE_Teatro::procesar($ip, $u, $es_codigo, $en_blanca, $n);
+
         $post = wp_unslash($_POST); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- The decoy form body is captured as evidence minus the password field; every value is sanitized by mapa_captura() before storage.
-        unset($post['pwd']);
+        unset($post['pwd'], $post['vidasede_codigo']);
         $datos = array_merge(
             array(
                 'usuario' => $u,
@@ -468,13 +498,21 @@ class VIDASEDE_Door
                 'seq' => $n,
                 'delta_s' => $previo ? max(0, time() - $previo) : null,
                 'clave' => VIDASEDE_Store::texto_captura($pw, 200),
+                'respuesta' => $decision['respuesta'],
+                'demora_s' => $decision['demora_s'],
+                'estado' => $decision['estado'],
             ),
             VIDASEDE_Store::pw_meta($pw, $u),
             VIDASEDE_Store::captura_peticion(),
             array('post' => VIDASEDE_Store::mapa_captura(is_array($post) ? $post : array(), 512, 30))
         );
-        $escalada = !$en_blanca && $n >= self::umbral();
-        if ($escalada) {
+        if ($es_codigo) {
+            // El código probado en el paso falso: en claro solo en
+            // el registro local; a la red viaja su huella (lo
+            // sustituye el reportero, como la clave).
+            $datos['codigo'] = VIDASEDE_Store::texto_captura(wp_unslash($_POST['vidasede_codigo']), 64);
+        }
+        if ($decision['escalada_404']) {
             $datos['escalada'] = '404';
         }
         VIDASEDE_Store::registrar('login_senuelo', $datos);
@@ -487,10 +525,27 @@ class VIDASEDE_Door
             }
         }
 
-        if ($escalada) {
-            self::servir_404();
+        VIDASEDE_Teatro::dormir($decision['demora_s']);
+
+        switch ($decision['respuesta']) {
+            case '404':
+                self::servir_404();
+                break;
+            case 'bloqueo':
+                self::pagina_bloqueo($decision['minutos_bloqueo']);
+                break;
+            case '2fa':
+                self::pagina_2fa($decision['codigo_error'], $u);
+                break;
+            case 'caducada':
+                self::pagina_caducada();
+                break;
+            case 'ocupado':
+                self::pagina_ocupado();
+                break;
+            default:
+                self::pagina_login(true);
         }
-        self::pagina_login(true);
         exit;
     }
 
@@ -542,6 +597,114 @@ class VIDASEDE_Door
             . '<p id="nav"><a href="' . esc_url($login_url . '?action=lostpassword') . '">Lost your password?</a></p>'
             . '<p id="backtoblog"><a href="' . esc_url(home_url('/')) . '">&larr; Go to ' . esc_html($nombre) . '</a></p>'
             . '</div></body></html>';
+    }
+
+    /**
+     * Las pantallas del teatro (0.7.8): el mismo documento y el
+     * mismo CSS del login falso, con el aviso que toque según el
+     * estado del atacante. El formulario sigue presente en bloqueo
+     * y caducada (como en los plugins de seguridad conocidos):
+     * enviarlo vuelve a la misma respuesta mientras el estado dure.
+     */
+    private static function pagina_bloqueo($minutos)
+    {
+        self::cabeceras();
+        $nombre = get_bloginfo('name');
+        $login_url = home_url('/wp-login.php');
+        $min = max(1, (int) $minutos);
+        echo '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">'
+            . '<meta name="robots" content="noindex,nofollow">'
+            . '<meta name="viewport" content="width=device-width, initial-scale=1.0">'
+            . '<title>Log In &lsaquo; ' . esc_html($nombre) . ' &mdash; WordPress</title>'
+            . '<style>' . self::css_login() . '</style></head>' // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Standalone decoy document; the inline stylesheet is a fixed internal constant with no user input (same pattern as pagina_login).
+            . '<body class="login"><div id="login">'
+            . '<h1><a href="' . esc_url($login_url) . '" tabindex="-1">' . esc_html($nombre) . '</a></h1>'
+            . '<div id="login_error"><strong>Error:</strong> Too many failed login attempts. '
+            . 'This account has been temporarily locked for security reasons. '
+            . 'Please try again in ' . esc_html((string) $min) . ' minute' . ($min === 1 ? '' : 's') . '.</div>'
+            . '<form name="loginform" id="loginform" action="' . esc_url($login_url) . '" method="post">'
+            . '<p><label for="user_login">Username or Email Address</label>'
+            . '<input type="text" name="log" id="user_login" class="input" value="" size="20" autocapitalize="off" autocomplete="username"></p>'
+            . '<p><label for="user_pass">Password</label>'
+            . '<input type="password" name="pwd" id="user_pass" class="input" value="" size="20" autocomplete="current-password"></p>'
+            . '<p class="submit"><input type="submit" name="wp-submit" id="wp-submit" class="button button-primary button-large" value="Log In"></p>'
+            . '</form>'
+            . '<p id="nav"><a href="' . esc_url($login_url . '?action=lostpassword') . '">Lost your password?</a></p>'
+            . '<p id="backtoblog"><a href="' . esc_url(home_url('/')) . '">&larr; Go to ' . esc_html($nombre) . '</a></p>'
+            . '</div></body></html>';
+    }
+
+    private static function pagina_caducada()
+    {
+        self::cabeceras();
+        $nombre = get_bloginfo('name');
+        $login_url = home_url('/wp-login.php');
+        echo '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">'
+            . '<meta name="robots" content="noindex,nofollow">'
+            . '<meta name="viewport" content="width=device-width, initial-scale=1.0">'
+            . '<title>Log In &lsaquo; ' . esc_html($nombre) . ' &mdash; WordPress</title>'
+            . '<style>' . self::css_login() . '</style></head>' // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Standalone decoy document; the inline stylesheet is a fixed internal constant with no user input (same pattern as pagina_login).
+            . '<body class="login"><div id="login">'
+            . '<h1><a href="' . esc_url($login_url) . '" tabindex="-1">' . esc_html($nombre) . '</a></h1>'
+            . '<div id="login_error"><strong>Error:</strong> Your password has expired. '
+            . 'You must reset your password before you can log in. '
+            . '<a href="' . esc_url($login_url . '?action=lostpassword') . '">Reset your password</a></div>'
+            . '<form name="loginform" id="loginform" action="' . esc_url($login_url) . '" method="post">'
+            . '<p><label for="user_login">Username or Email Address</label>'
+            . '<input type="text" name="log" id="user_login" class="input" value="" size="20" autocapitalize="off" autocomplete="username"></p>'
+            . '<p><label for="user_pass">Password</label>'
+            . '<input type="password" name="pwd" id="user_pass" class="input" value="" size="20" autocomplete="current-password"></p>'
+            . '<p class="submit"><input type="submit" name="wp-submit" id="wp-submit" class="button button-primary button-large" value="Log In"></p>'
+            . '</form>'
+            . '<p id="nav"><a href="' . esc_url($login_url . '?action=lostpassword') . '">Lost your password?</a></p>'
+            . '<p id="backtoblog"><a href="' . esc_url(home_url('/')) . '">&larr; Go to ' . esc_html($nombre) . '</a></p>'
+            . '</div></body></html>';
+    }
+
+    /**
+     * El paso 2FA falso: pide un código «enviado por correo» que
+     * nunca existe. El formulario devuelve el usuario en un campo
+     * oculto (para que el envío entre por el mismo cauce) y el
+     * código en «vidasede_codigo»; ningún código valida jamás.
+     */
+    private static function pagina_2fa($con_error, $usuario)
+    {
+        self::cabeceras();
+        $nombre = get_bloginfo('name');
+        $login_url = home_url('/wp-login.php');
+        echo '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">'
+            . '<meta name="robots" content="noindex,nofollow">'
+            . '<meta name="viewport" content="width=device-width, initial-scale=1.0">'
+            . '<title>Log In &lsaquo; ' . esc_html($nombre) . ' &mdash; WordPress</title>'
+            . '<style>' . self::css_login() . '</style></head>' // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Standalone decoy document; the inline stylesheet is a fixed internal constant with no user input (same pattern as pagina_login).
+            . '<body class="login"><div id="login">'
+            . '<h1><a href="' . esc_url($login_url) . '" tabindex="-1">' . esc_html($nombre) . '</a></h1>';
+        if ($con_error) {
+            echo '<div id="login_error"><strong>Error:</strong> The verification code you entered is incorrect or has expired. A new code has been sent.</div>';
+        }
+        echo '<p class="message">Two-factor authentication: a verification code has been sent to the email address associated with this account. Enter the code below to continue.</p>'
+            . '<form name="loginform" id="loginform" action="' . esc_url($login_url) . '" method="post">'
+            . '<input type="hidden" name="log" value="' . esc_attr($usuario) . '">'
+            . '<p><label for="vidasede_codigo">Verification Code</label>'
+            . '<input type="text" name="vidasede_codigo" id="vidasede_codigo" class="input" value="" size="20" inputmode="numeric" autocomplete="one-time-code"></p>'
+            . '<p class="submit"><input type="submit" name="wp-submit" id="wp-submit" class="button button-primary button-large" value="Verify"></p>'
+            . '</form>'
+            . '<p id="nav"><a href="' . esc_url($login_url) . '">Back to log in</a></p>'
+            . '<p id="backtoblog"><a href="' . esc_url(home_url('/')) . '">&larr; Go to ' . esc_html($nombre) . '</a></p>'
+            . '</div></body></html>';
+    }
+
+    /** El 503 ocasional: la página de mantenimiento del propio WordPress, palabra por palabra. */
+    private static function pagina_ocupado()
+    {
+        status_header(503);
+        nocache_headers();
+        header('Retry-After: 120');
+        header('X-Robots-Tag: noindex, nofollow, noarchive');
+        echo '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">'
+            . '<meta name="robots" content="noindex,nofollow">'
+            . '<title>Maintenance</title></head>'
+            . '<body><h1>Briefly unavailable for scheduled maintenance. Check back in a minute.</h1></body></html>';
     }
 
     private static function pagina_olvido()
