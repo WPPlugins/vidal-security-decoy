@@ -11,6 +11,17 @@
  *      (vidasede-private, 0700); y en ultimo caso en wp-content/
  *      vsd-data (0750, denegado por .htaccess).
  *
+ * Desde la 0.7.10 cada directorio candidato lleva un sufijo PROPIO
+ * del sitio (hash corto de su ruta de instalacion): en las cuentas
+ * de hosting con varios WordPress en dominios añadidos, el primer
+ * candidato sin sufijo (el «vsd-private» del directorio padre) era
+ * EL MISMO para todos los hermanos, y como cada sitio cifra con su
+ * propia clave, los almacenes se apartaban unos a otros sin parar.
+ * Con sufijo, cada sitio tiene su carpeta y solo la suya; lo que
+ * quedara en el directorio compartido heredado se adopta una sola
+ * vez, copiando solo lo que este sitio puede abrir con su clave y
+ * sin borrar nada de lo compartido (ver migrar_compartido()).
+ *
  * Desde la 0.5.0 TODO el contenido va cifrado con AES-256-GCM: la
  * clave vive en una opcion de WordPress (nunca en el directorio de
  * datos) y cada fichero/linea guarda base64(iv|tag|cifrado) tras la
@@ -139,6 +150,49 @@ class VIDASEDE_Store
                 return true;
             }
         }
+        // 0.7.10: la clave tambien se prueba contra el REGISTRO de
+        // eventos. Hasta la 0.7.9 solo se probaban los ficheros
+        // pequenos (marcas, cola, trafico): un log cifrado con otra
+        // clave pasaba inadvertido si aquellos estaban en claro o
+        // ausentes, y la tabla del panel se quedaba vacia en silencio
+        // (las lineas ilegibles se descartan al leer). Ahora el log
+        // tambien vota: si ninguna de sus lineas cifradas abre con
+        // esta clave, el conjunto no abre y manda el rescate.
+        foreach (array('eventos.jsonl', 'eventos.jsonl.1') as $name) {
+            $p = self::protegida($dir . '/' . $name);
+            if (!is_file($p)) {
+                $p = $dir . '/' . $name;
+            }
+            if (!is_file($p)) {
+                continue;
+            }
+            $h = @fopen($p, 'r');
+            if (!$h) {
+                continue;
+            }
+            $vistas = 0;
+            while (($l = fgets($h)) !== false && $vistas < 50) {
+                $l = trim($l);
+                if ($l === '' || strpos($l, '<?php') === 0) {
+                    continue; // La guarda no es una linea de datos.
+                }
+                $vistas++;
+                if (json_decode($l, true) !== null) {
+                    continue; // En claro: no prueba nada contra la clave.
+                }
+                $bin = base64_decode($l, true);
+                if ($bin === false || strlen($bin) < 28) {
+                    continue;
+                }
+                $plain = openssl_decrypt(substr($bin, 28), 'aes-256-gcm', $keybin, OPENSSL_RAW_DATA,
+                    substr($bin, 0, 12), substr($bin, 12, 16), 'vidasede-v1');
+                if ($plain !== false) {
+                    fclose($h);
+                    return true;
+                }
+            }
+            fclose($h);
+        }
         return false;
     }
 
@@ -186,6 +240,34 @@ class VIDASEDE_Store
             $raw = trim($raw);
             if ($raw !== '' && json_decode($raw, true) === null && base64_decode($raw, true) !== false) {
                 return true;
+            }
+        }
+        // 0.7.10: el registro de eventos tambien cuenta como carga
+        // cifrada presente (es el fichero que el punto ciego de la
+        // 0.7.9 dejaba fuera de toda comprobacion).
+        $log = self::protegida($dir . '/eventos.jsonl');
+        if (!is_file($log)) {
+            $log = $dir . '/eventos.jsonl';
+        }
+        if (is_file($log)) {
+            $h = @fopen($log, 'r');
+            if ($h) {
+                $vistas = 0;
+                while (($l = fgets($h)) !== false && $vistas < 20) {
+                    $l = trim($l);
+                    if ($l === '' || strpos($l, '<?php') === 0) {
+                        continue;
+                    }
+                    $vistas++;
+                    if (json_decode($l, true) === null) {
+                        $bin = base64_decode($l, true);
+                        if ($bin !== false && strlen($bin) >= 28) {
+                            fclose($h);
+                            return true;
+                        }
+                    }
+                }
+                fclose($h);
             }
         }
         return false;
@@ -246,12 +328,34 @@ class VIDASEDE_Store
     }
 
     /**
+     * Sufijo PROPIO de este sitio (0.7.10): hash corto de la ruta
+     * normalizada de la instalacion (ABSPATH). Se deriva de la RUTA,
+     * no de la URL: cambiar de dominio no lo mueve, y dos WordPress
+     * hermanos en la misma cuenta de hosting — que comparten el
+     * directorio padre y por tanto el primer candidato sin sufijo —
+     * derivan sufijos distintos y dejan de pisarse el almacen.
+     */
+    private static function sufijo_sitio()
+    {
+        $ruta = realpath(ABSPATH);
+        if (!$ruta) {
+            $ruta = ABSPATH;
+        }
+        $ruta = rtrim(str_replace('\\', '/', (string) $ruta), '/') . '/';
+        return substr(hash('sha256', $ruta), 0, 10);
+    }
+
+    /**
      * El almacen: manda el directorio que la instalacion YA usa (para
      * no mover la evidencia de sitio al actualizar desde cualquiera
      * de las dos lineas); si ninguno existe, se crea por el orden de
-     * preferencia. Solo devuelve false si nada es escribible o si el
-     * cifrado no esta disponible (sin OpenSSL no hay almacen: nunca
-     * se guarda evidencia en claro por la puerta de atras).
+     * preferencia. Desde la 0.7.10 los candidatos llevan el sufijo
+     * propio del sitio (ver sufijo_sitio()): el directorio compartido
+     * heredado sin sufijo ya NO es candidato — lo que este sitio
+     * tenga alli lo adopta migrar_compartido(), sin tocar lo ajeno.
+     * Solo devuelve false si nada es escribible o si el cifrado no
+     * esta disponible (sin OpenSSL no hay almacen: nunca se guarda
+     * evidencia en claro por la puerta de atras).
      */
     public static function dir()
     {
@@ -269,18 +373,20 @@ class VIDASEDE_Store
         $docroot_raw = isset($_SERVER['DOCUMENT_ROOT']) ? sanitize_text_field(wp_unslash($_SERVER['DOCUMENT_ROOT'])) : '';
         $docroot = $docroot_raw !== '' ? realpath($docroot_raw) : $root;
 
-        // Candidatos, en orden: [ruta, permisos, ubicacion].
+        // Candidatos, en orden: [ruta, permisos, ubicacion]. Todos
+        // con el sufijo propio del sitio (0.7.10).
+        $sufijo = self::sufijo_sitio();
         $candidatos = array();
-        $privada = $base ? dirname(dirname($base)) . '/vsd-private' : '';
+        $privada = $base ? dirname(dirname($base)) . '/vsd-private-' . $sufijo : '';
         if ($privada !== '') {
             $candidatos[] = array($privada, 0700, 'privada');
         }
         $uploads = function_exists('wp_upload_dir') ? wp_upload_dir() : array();
         $basedir = is_array($uploads) && !empty($uploads['basedir']) ? (string) $uploads['basedir'] : '';
         if ($basedir !== '') {
-            $candidatos[] = array(rtrim($basedir, '/') . '/vidasede-private', 0700, 'privada');
+            $candidatos[] = array(rtrim($basedir, '/') . '/vidasede-private-' . $sufijo, 0700, 'privada');
         }
-        $legacy = (defined('WP_CONTENT_DIR') ? WP_CONTENT_DIR : ABSPATH . 'wp-content') . '/vsd-data';
+        $legacy = (defined('WP_CONTENT_DIR') ? WP_CONTENT_DIR : ABSPATH . 'wp-content') . '/vsd-data-' . $sufijo;
         $candidatos[] = array($legacy, 0750, 'protegida');
 
         // 1) El directorio que ya exista (actualizacion sin mudanza).
@@ -316,9 +422,16 @@ class VIDASEDE_Store
     /**
      * Migracion conservadora de directorios: trae al almacen elegido
      * los ficheros conocidos que vivan en las otras ubicaciones
-     * (wp-content/vsd-data de las 0.1-0.4, uploads/vidasede-private
-     * de la linea wp.org), sin sobreescribir jamas lo que ya haya, y
-     * despues cifra en sitio todo lo que aun este en claro.
+     * PROPIAS del sitio (wp-content/vsd-data de las 0.1-0.4,
+     * uploads/vidasede-private de la linea wp.org), sin
+     * sobreescribir jamas lo que ya haya, y despues cifra en sitio
+     * todo lo que aun este en claro. El directorio privado sin
+     * sufijo (dirname(dirname(wp-content))/vsd-private) ya no es una
+     * fuente de esta migracion: desde la 0.7.10 puede ser el
+     * COMPARTIDO de varias instalaciones hermanas, y copiar de el
+     * con borrado del original robaria evidencia a los demas; de el
+     * se ocupa migrar_compartido(), que solo copia lo que este
+     * sitio puede abrir con su clave y no borra nada.
      */
     public static function migrar_legacy()
     {
@@ -332,10 +445,6 @@ class VIDASEDE_Store
         $uploads = function_exists('wp_upload_dir') ? wp_upload_dir() : array();
         if (is_array($uploads) && !empty($uploads['basedir'])) {
             $fuentes[] = rtrim((string) $uploads['basedir'], '/') . '/vidasede-private';
-        }
-        $base = realpath(defined('WP_CONTENT_DIR') ? WP_CONTENT_DIR : ABSPATH);
-        if ($base) {
-            $fuentes[] = dirname(dirname($base)) . '/vsd-private';
         }
         $nombres = array('eventos.jsonl', 'eventos.jsonl.1', 'eventos.jsonl.2', 'eventos.jsonl.3',
             'marcas.json', 'cola.json', 'trafico.json', 'trafico-delta.jsonl');
@@ -357,7 +466,246 @@ class VIDASEDE_Store
                 }
             }
         }
+        self::migrar_compartido();
         self::migrar_formato();
+    }
+
+    // ---------------------------------------------------------------
+    // Migracion 0.7.10: adopcion desde el directorio compartido
+    // ---------------------------------------------------------------
+
+    private static $compartido_migrado = false;
+
+    /**
+     * La clave en binario SIN disparar rescates ni generar otra:
+     * para atribuir ficheros en la migracion. false si no hay una
+     * clave valida guardada (sin clave no se puede atribuir nada y
+     * la migracion no toca el directorio compartido).
+     */
+    private static function clave_binaria()
+    {
+        $key = get_option('vidasede_storage_key', '');
+        if (is_string($key) && strlen($key) === 64 && ctype_xdigit($key)) {
+            return hex2bin($key);
+        }
+        return false;
+    }
+
+    /** Descifra una carga con una clave dada (sin pasar por clave()). */
+    private static function descifrar_con($keybin, $encoded)
+    {
+        $raw = base64_decode(trim((string) $encoded), true);
+        if ($raw === false || strlen($raw) < 28) {
+            return false;
+        }
+        $plain = openssl_decrypt(substr($raw, 28), 'aes-256-gcm', $keybin, OPENSSL_RAW_DATA,
+            substr($raw, 0, 12), substr($raw, 12, 16), 'vidasede-v1');
+        return $plain === false ? false : $plain;
+    }
+
+    /**
+     * Ficheros candidatos de un nombre dentro de un directorio: el
+     * vivo (con y sin extension .php) y todos los apartados como
+     * .huerfano-<ts> por los rescates de la 0.7.9, en cualquier
+     * orden. Devuelve rutas completas.
+     */
+    private static function candidatos_de($directorio, $name)
+    {
+        $out = array();
+        foreach (array($name, $name . '.php') as $variante) {
+            $p = $directorio . '/' . $variante;
+            if (is_file($p)) {
+                $out[] = $p;
+            }
+        }
+        $entradas = @scandir($directorio);
+        if (is_array($entradas)) {
+            foreach ($entradas as $e) {
+                if (strpos($e, $name . '.huerfano-') === 0) {
+                    $p = $directorio . '/' . $e;
+                    if (is_file($p)) {
+                        $out[] = $p;
+                    }
+                }
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * Adopta un fichero de una pieza (marcas, cola, trafico, baliza)
+     * desde el directorio compartido: solo si en la carpeta propia no
+     * hay equivalente vivo y solo la copia que ESTE sitio puede
+     * abrir con su clave (si hay varias — vivo y huérfanos —, la mas
+     * reciente por fecha de modificacion). Se COPIA: el original se
+     * queda donde esta, porque el compartido es de todos.
+     */
+    private static function adoptar_fichero($compartido, $dir, $name, $keybin)
+    {
+        if (is_file(self::protegida($dir . '/' . $name)) || is_file($dir . '/' . $name)) {
+            return false; // Ya hay equivalente vivo en la carpeta propia.
+        }
+        $mejor = null;
+        $mejor_ts = -1;
+        foreach (self::candidatos_de($compartido, $name) as $p) {
+            $raw = trim(self::sin_guarda((string) @file_get_contents($p)));
+            if ($raw === '' || json_decode($raw, true) !== null) {
+                continue; // Vacio o en claro: no se puede atribuir por clave.
+            }
+            if (self::descifrar_con($keybin, $raw) === false) {
+                continue; // De un hermano: no se toca.
+            }
+            $ts = (int) @filemtime($p);
+            if ($ts >= $mejor_ts) {
+                $mejor = $raw;
+                $mejor_ts = $ts;
+            }
+        }
+        if ($mejor === null) {
+            return false;
+        }
+        return self::atomic(self::protegida($dir . '/' . $name), self::GUARDA . $mejor);
+    }
+
+    /**
+     * Adopta un fichero de lineas (el registro de eventos, sus
+     * rotaciones y el delta de trafico) desde el compartido: de cada
+     * candidato se quedan SOLO las lineas que este sitio puede abrir
+     * con su clave (en el registro compartido las lineas de los
+     * hermanos van entrelazadas con las propias). Si en la carpeta
+     * propia no hay fichero vivo, se adopta la fuente mas completa
+     * (la que mas lineas propias tenga). Si ya hay fichero vivo, las
+     * lineas recuperadas — mas viejas — se anteponen sin repetir
+     * ninguna que ya este. Devuelve cuantas lineas se incorporaron.
+     */
+    private static function adoptar_lineas($compartido, $dir, $name, $keybin)
+    {
+        $fuentes = array(); // lista de [lineas propias, en orden]
+        foreach (self::candidatos_de($compartido, $name) as $p) {
+            $lineas = @file($p, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
+            if ($lineas === false) {
+                continue;
+            }
+            $mias = array();
+            foreach ($lineas as $l) {
+                $l = trim($l);
+                if ($l === '' || strpos($l, '<?php') === 0) {
+                    continue;
+                }
+                if (self::descifrar_con($keybin, $l) !== false) {
+                    $mias[] = $l;
+                }
+            }
+            if ($mias) {
+                $fuentes[] = $mias;
+            }
+        }
+        if (!$fuentes) {
+            return 0;
+        }
+        $dest = self::protegida($dir . '/' . $name);
+        $plano = $dir . '/' . $name;
+        $existente = is_file($dest) ? $dest : (is_file($plano) ? $plano : null);
+        if ($existente === null) {
+            // Sin fichero vivo: manda la fuente mas completa.
+            usort($fuentes, function ($a, $b) { return count($b) - count($a); });
+            $elegidas = $fuentes[0];
+            if (!self::atomic($dest, self::GUARDA . implode("\n", $elegidas) . "\n")) {
+                return 0;
+            }
+            return count($elegidas);
+        }
+        // Con fichero vivo: anteponer lo recuperado que no este ya.
+        $actuales = @file($existente, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
+        if ($actuales === false) {
+            return 0;
+        }
+        $actuales = array_values(array_filter(array_map('trim', $actuales), function ($l) {
+            return $l !== '' && strpos($l, '<?php') !== 0;
+        }));
+        $vistas = array();
+        foreach ($actuales as $l) {
+            $vistas[$l] = true;
+        }
+        $nuevas = array();
+        foreach ($fuentes as $mias) {
+            foreach ($mias as $l) {
+                if (!isset($vistas[$l])) {
+                    $vistas[$l] = true;
+                    $nuevas[] = $l;
+                }
+            }
+        }
+        if (!$nuevas) {
+            return 0; // Todo lo recuperable ya estaba en el fichero vivo.
+        }
+        $payload = self::GUARDA . implode("\n", array_merge($nuevas, $actuales)) . "\n";
+        if (!self::atomic($dest, $payload)) {
+            return 0;
+        }
+        if ($existente !== $dest) {
+            @unlink($existente); // La variante en claro de MI carpeta queda retirada.
+        }
+        return count($nuevas);
+    }
+
+    /**
+     * Migracion 0.7.10 (una sola vez): adopcion conservadora desde
+     * el directorio compartido heredado sin sufijo. Ese directorio
+     * era el primer candidato para TODAS las instalaciones de la
+     * cuenta cuyos wp-content cuelgan del mismo padre (dominios
+     * anadidos): cada sitio cifra con su propia clave, asi que el
+     * compartido mezcla ficheros y lineas de todos los hermanos. El
+     * sitio adopta SOLO lo que puede abrir con su clave — ficheros
+     * vivos legibles y ficheros .huerfano-* que los rescates de la
+     * 0.7.9 apartaron — y todo lo demas se deja intacto, porque es
+     * de los demas. Nada se borra del compartido. Lo recuperado se
+     * cuenta en el mismo aviso del panel que usa el rescate.
+     */
+    public static function migrar_compartido()
+    {
+        if (self::$compartido_migrado) {
+            return;
+        }
+        self::$compartido_migrado = true;
+        if (get_option('vidasede_migracion_0710')) {
+            return;
+        }
+        $dir = self::dir();
+        if (!$dir) {
+            return;
+        }
+        $base = realpath(defined('WP_CONTENT_DIR') ? WP_CONTENT_DIR : ABSPATH);
+        $compartido = $base ? dirname(dirname($base)) . '/vsd-private' : '';
+        if ($compartido === '' || !is_dir($compartido) || realpath($compartido) === realpath($dir)) {
+            update_option('vidasede_migracion_0710', 1, false);
+            return;
+        }
+        $keybin = self::clave_binaria();
+        if ($keybin === false) {
+            // Sin clave guardada no hay atribucion posible: no se
+            // toca nada y el flujo normal de clave manda.
+            update_option('vidasede_migracion_0710', 1, false);
+            return;
+        }
+        $recuperados = array();
+        foreach (array('marcas.json', 'cola.json', 'trafico.json', 'baliza.json') as $name) {
+            if (self::adoptar_fichero($compartido, $dir, $name, $keybin)) {
+                $recuperados[] = $name;
+            }
+        }
+        foreach (array('eventos.jsonl', 'eventos.jsonl.1', 'eventos.jsonl.2', 'eventos.jsonl.3', 'trafico-delta.jsonl') as $name) {
+            $n = self::adoptar_lineas($compartido, $dir, $name, $keybin);
+            if ($n > 0) {
+                $recuperados[] = $name . ' (' . $n . ' líneas)';
+            }
+        }
+        update_option('vidasede_migracion_0710', 1, false);
+        if ($recuperados) {
+            set_transient('vidasede_storage_error',
+                'Migración a la carpeta propia (0.7.10): este sitio ya no comparte el almacén con las demás instalaciones de la cuenta; cada una guarda su evidencia en su propia carpeta. Del directorio compartido se recuperó lo que este sitio puede abrir con su clave: ' . implode(', ', $recuperados) . '. Nada se borró del directorio compartido: lo de los demás sitios quedó intacto.',
+                DAY_IN_SECONDS);
+        }
     }
 
     /** Transaccion bajo bloqueo exclusivo del archivo de control. */

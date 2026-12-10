@@ -34,6 +34,7 @@ delete_option('vidasede_horas');
 delete_option('vidasede_red_opt_in');
 delete_option('vidasede_storage_key');
 delete_option('vidasede_migracion_050');
+delete_option('vidasede_migracion_0710');
 delete_transient('vidasede_storage_error');
 delete_transient('vidasede_update_info');
 
@@ -54,12 +55,25 @@ delete_option('vidasede_delete_all_data');
 delete_option('vidasede_schema_version');
 if ($vidasede_delete_all) {
     $vidasede_uploads = wp_upload_dir();
-    $vidasede_paths = array(dirname(dirname(WP_CONTENT_DIR)) . '/vsd-private', WP_CONTENT_DIR . '/vsd-data',
-        (!empty($vidasede_uploads['basedir']) ? rtrim($vidasede_uploads['basedir'], '/') . '/vidasede-private' : ''));
+    // 0.7.10: el borrado total alcanza las carpetas PROPIAS del
+    // sitio (las de sufijo y las heredadas de su wp-content y sus
+    // subidas). El directorio privado SIN sufijo ya no se borra:
+    // desde la 0.7.10 puede ser el compartido de varias
+    // instalaciones hermanas y su contenido no es solo de este
+    // sitio.
+    $vidasede_sufijo = substr(hash('sha256', rtrim(str_replace('\\', '/', (string) realpath(ABSPATH)), '/') . '/'), 0, 10);
+    $vidasede_paths = array(
+        dirname(dirname(WP_CONTENT_DIR)) . '/vsd-private-' . $vidasede_sufijo,
+        WP_CONTENT_DIR . '/vsd-data',
+        WP_CONTENT_DIR . '/vsd-data-' . $vidasede_sufijo,
+        (!empty($vidasede_uploads['basedir']) ? rtrim($vidasede_uploads['basedir'], '/') . '/vidasede-private' : ''),
+        (!empty($vidasede_uploads['basedir']) ? rtrim($vidasede_uploads['basedir'], '/') . '/vidasede-private-' . $vidasede_sufijo : ''),
+    );
     foreach ($vidasede_paths as $vidasede_dir) {
         $vidasede_real = realpath($vidasede_dir);
         if (!$vidasede_real || !is_dir($vidasede_real) || is_link($vidasede_dir)) { continue; }
-        if (!in_array(basename($vidasede_real), array('vsd-private', 'vsd-data', 'vidasede-private'), true)) { continue; }
+        $vidasede_base = basename($vidasede_real);
+        if (strpos($vidasede_base, 'vsd-private') !== 0 && strpos($vidasede_base, 'vsd-data') !== 0 && strpos($vidasede_base, 'vidasede-private') !== 0) { continue; }
         $vidasede_it = new RecursiveIteratorIterator(
             new RecursiveDirectoryIterator($vidasede_real, FilesystemIterator::SKIP_DOTS),
             RecursiveIteratorIterator::CHILD_FIRST

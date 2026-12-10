@@ -4,7 +4,7 @@ Tags: security, honeypot, decoy, login, deception
 Requires at least: 5.8
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 0.7.9
+Stable tag: 0.7.10
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -122,6 +122,11 @@ This service is provided by Vidal Digital Miami. Terms of service: https://v8.vi
 The "Open a support ticket" button in the plugin panel opens https://vidalforensics.com/decoy-support.html in your browser with the site URL, the plugin version and the form language prefilled. This happens only when you click the button; nothing is sent in the background.
 
 == Changelog ==
+
+= 0.7.10 =
+* Arreglo: cada sitio tiene por fin SU carpeta de almacén. En las cuentas de hosting con varios WordPress en dominios añadidos, la carpeta privada preferida era la misma para todas las instalaciones hermanas (la del directorio que comparten), pero cada sitio cifra su evidencia con su propia clave: con el rescate de la 0.7.9, cada sitio que actuaba apartaba como ilegibles los ficheros del hermano, y las tablas locales se borraban unas a otras en cadena. Ahora el nombre de la carpeta lleva un sufijo propio de cada sitio, derivado de su ruta de instalación (no del dominio: mudarse de dominio no mueve el almacén), y el directorio compartido heredado ya no recibe datos nuevos.
+* Migración: al estrenar la 0.7.10, el sitio adopta de ese directorio compartido solo lo que puede abrir con su propia clave — los ficheros vivos que son suyos y los que los rescates anteriores hubieran apartado como «.huerfano», incluido su registro de eventos línea a línea (en el registro compartido las líneas de los hermanos van entrelazadas: cada sitio se queda solo con las suyas, y si su carpeta nueva ya tenía registro, las recuperadas se anteponen sin duplicar). Nada se borra del directorio compartido: lo de los demás sitios queda intacto, y el panel muestra un aviso contando qué se recuperó.
+* Arreglo: la comprobación de la clave ya no tiene el punto ciego del registro de eventos. Hasta la 0.7.9 la clave solo se probaba contra los ficheros pequeños (marcas, cola y tráfico): un registro de eventos cifrado con otra clave, con aquellos en claro o ausentes, no disparaba ni rescate ni aviso, y la tabla del panel se quedaba vacía en silencio porque sus líneas ilegibles se descartaban al leer. Ahora el registro también se prueba: si la clave vigente no abre ninguna de sus líneas cifradas, manda el mismo mecanismo de rescate y aviso que ya protegía al resto de ficheros.
 
 = 0.7.9 =
 * Arreglo: reinstalar el plugin ya no lo deja mudo. La desinstalación borra la clave del almacén pero conserva por defecto los ficheros de evidencia cifrados; al reactivar, el registro encontraba datos que su clave ya no podía abrir y fallaba en cerrado para siempre: la puerta seguía atrapando, pero no se registraba, no se encolaba ni se enviaba nada, y sin ningún error visible. Ahora, si la clave vigente no abre ningún fichero cifrado del almacén, esas evidencias se apartan sin borrar nada (quedan renombradas con el sufijo «.huerfano» y la fecha dentro del propio almacén), el registro renace con la clave actual y el panel muestra un aviso explicando el rescate. Borrar y reinstalar vuelve a ser lo que debe ser: el sensor sigue cazando desde el primer intento.
