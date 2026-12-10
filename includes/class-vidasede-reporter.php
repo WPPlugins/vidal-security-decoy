@@ -12,10 +12,22 @@
  *    no pasa nada: la cola espera y el plugin sigue cazando en local.
  *  - Solo viajan eventos de la trampa: IPs atacantes, intentos a
  *    las puertas falsas (Login 404 y puerta clásica) con la
- *    evidencia completa que el atacante envió, y toques de canario.
+ *    evidencia que el atacante envió, y toques de canario.
  *    Nunca datos del sitio ni de sus usuarios reales: en las
  *    puertas falsas no existe ningún usuario real, y del login
  *    real solo viajan los metadatos del intento, jamás la clave.
+ *    Matiz de las puertas falsas (variante prudente, 0.7.7):
+ *    su clave probada viaja SOLO como huella sha256 irreversible
+ *    (campo «clave» con prefijo «sha256:»); la clave en claro
+ *    queda únicamente en el registro local cifrado del sitio.
+ *    En la puerta clásica es obvio por qué: en wp-login.php un
+ *    dueño despistado podría teclear su contraseña real. Y el
+ *    Login 404 adopta la misma regla desde la 0.7.7 — hasta la
+ *    0.7.6 su clave viajaba tal cual, como desde la 0.7.0 — para
+ *    que la doctrina sea una sola: ninguna puerta falsa manda
+ *    claves en claro a la red. La sustitución se hace aquí, en
+ *    encolar(): es el único punto de salida y el registro local
+ *    ya quedó escrito, completo, antes de encolar.
  *  - El envio NUNCA ocurre con el bloqueo de la cola puesto (0.4.7):
  *    se prepara el lote bajo bloqueo, se libera, se transmite (hasta
  *    6 s) y se confirma en una transaccion breve. Cada lote lleva un
@@ -48,6 +60,31 @@ class VIDASEDE_Reporter
         return $dir . '/cola.json';
     }
 
+    /**
+     * La variante prudente de las puertas falsas (0.7.7): el
+     * evento que entra aquí es la MISMA copia que
+     * VIDASEDE_Store::registrar() ya escribió, completa y con la
+     * clave en claro, en el registro local cifrado. La cola es
+     * otra copia, y es la única que sale del sitio: para los
+     * intentos de cualquiera de las dos vías falsas («puerta» y
+     * «login_independiente», las únicas que emiten «login_senuelo»
+     * con clave) la clave se sustituye por su huella sha256 con
+     * prefijo «sha256:» (71 caracteres: cabe en el tope de 200 que
+     * la central ya conserva para el campo «clave»). La huella
+     * basta para que el estudio de la red agrupe las claves que se
+     * repiten entre IPs y ataques; la clave en claro no sale del
+     * sitio por ninguna vía. Cualquier otro evento pasa intacto.
+     */
+    private static function para_la_red(array $ev)
+    {
+        if (($ev['tipo'] ?? '') === 'login_senuelo'
+            && in_array(($ev['via'] ?? ''), array('puerta', 'login_independiente'), true)
+            && isset($ev['clave']) && is_string($ev['clave']) && $ev['clave'] !== '') {
+            $ev['clave'] = 'sha256:' . hash('sha256', $ev['clave']);
+        }
+        return $ev;
+    }
+
     public static function encolar(array $ev)
     {
         static $utiles = array(
@@ -58,6 +95,7 @@ class VIDASEDE_Reporter
             'login_senuelo_senal' => 1,
         );
         if (empty($utiles[$ev['tipo'] ?? ''])) { return; }
+        $ev = self::para_la_red($ev);
         VIDASEDE_Store::transaccion('cola', function ($dir) use ($ev) {
             $f = self::fichero($dir);
             $cola = VIDASEDE_Store::leer_json($f);

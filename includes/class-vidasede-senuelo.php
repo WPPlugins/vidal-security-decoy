@@ -26,14 +26,21 @@
  * del atacante. Cada intento guarda TODO lo que su propia petición
  * trajo a este servidor: usuario y contraseña probados TAL CUAL
  * (evidencia de listas de credenciales y de si el ataque es
- * dirigido), el cuerpo completo del formulario, las cookies que
+ * dirigido), el cuerpo del formulario (sin el campo de la
+ * contraseña, que va aparte en «clave»), las cookies que
  * presentó, la query string, el método y la ruta exactos, TODAS las
  * cabeceras, la IP y el puerto de origen y su User-Agent. Y si la
  * pantalla carga en un navegador real, una baliza mínima recoge lo
  * que el propio navegador entrega al cargar (si ejecutó JavaScript,
  * su idioma y su zona horaria) en el evento «login_senuelo_senal».
  * Los intentos de una misma IP quedan enlazados en orden («seq» y
- * «delta_s»: la cadencia también es evidencia). Los límites son los
+ * «delta_s»: la cadencia también es evidencia). Y la captura
+ * completa es LOCAL: desde la 0.7.7, la copia que viaja a la
+ * central lleva la clave sustituida por su huella sha256
+ * irreversible (la sustitución la hace VIDASEDE_Reporter al
+ * encolar) — la misma variante prudente de la puerta clásica,
+ * para que la doctrina sea una sola: ninguna puerta falsa manda
+ * claves en claro a la red. Los límites son los
  * de siempre: nada sale a buscar nada a la máquina del atacante —
  * solo se guarda lo que él mismo envió a esta puerta — y en el
  * login REAL del sitio las contraseñas jamás se guardan (solo sus
@@ -291,12 +298,19 @@ class VIDASEDE_Senuelo
         $n = $en_blanca ? self::intentos_en_ventana($ip) : self::anotar_intento($ip);
         // Captura completa (0.7.0): detrás de esta puerta no hay
         // ningún usuario real, así que la contraseña probada se
-        // guarda TAL CUAL — es evidencia de las listas de
-        // credenciales del atacante — junto al cuerpo entero del
-        // formulario y a la foto completa de su petición. La
+        // guarda TAL CUAL en el registro local cifrado — es
+        // evidencia de las listas de credenciales del atacante —
+        // junto a la foto completa de su petición. A la central,
+        // desde la 0.7.7, viaja solo su huella sha256 (variante
+        // prudente unificada: la sustituye el reportero al
+        // encolar). El cuerpo del formulario se guarda sin el
+        // campo de la contraseña, igual que en la puerta clásica:
+        // la clave ya va en «clave» y no se duplica. La
         // secuencia («seq») y la cadencia («delta_s», segundos desde
         // su intento anterior) enlazan los intentos de la IP en
         // orden: la cadencia también habla del atacante.
+        $post = wp_unslash($_POST); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- The decoy form body is captured as evidence minus the password field; every value is sanitized by mapa_captura() before storage.
+        unset($post['pwd']);
         $datos = array_merge(
             array(
                 'usuario' => $u,
@@ -308,7 +322,7 @@ class VIDASEDE_Senuelo
             ),
             VIDASEDE_Store::pw_meta($pw, $u),
             VIDASEDE_Store::captura_peticion(),
-            array('post' => VIDASEDE_Store::mapa_captura(wp_unslash($_POST), 512, 30)) // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- The decoy form body is captured as attacker-supplied evidence; every value is sanitized by mapa_captura() before storage.
+            array('post' => VIDASEDE_Store::mapa_captura(is_array($post) ? $post : array(), 512, 30))
         );
         $escalada = !$en_blanca && $n >= self::umbral();
         if ($escalada) {

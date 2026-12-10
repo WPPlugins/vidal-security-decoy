@@ -18,12 +18,22 @@
  *    la puerta clásica le devuelve un 404. Desde la 0.7.0 ya no hay
  *    espejismo al que desviar a nadie: detrás de la pantalla falsa
  *    no hay ningún panel, falso o verdadero.
- *  - DIFERENCIA con el Login 404: en la puerta clásica un usuario
- *    legítimo despistado SÍ puede teclear su contraseña real (el
- *    dueño que olvida su slug), así que aquí la contraseña probada
- *    NO se guarda en claro — solo sus metadatos, como en el login
- *    real. La captura completa en claro es solo del Login 404, donde
- *    no existe usuario legítimo posible.
+ *  - DIFERENCIA con el Login 404 (0.7.7, variante prudente): la
+ *    puerta clásica también captura la clave probada desde la
+ *    0.7.7 (hasta la 0.7.6 guardaba solo sus metadatos), pero
+ *    con red: en claro vive ÚNICAMENTE en el registro local
+ *    cifrado del sitio, y lo que viaja a la central en el campo
+ *    «clave» es su huella sha256 irreversible con prefijo
+ *    «sha256:» — suficiente para que el estudio de la red
+ *    detecte qué claves se repiten entre IPs y ataques sin que
+ *    ninguna clave en claro salga del sitio por esta vía. La
+ *    prudencia es porque esta pantalla SÍ la conoce el dueño:
+ *    si olvida su slug secreto y teclea aquí su contraseña
+ *    real, esa clave jamás abandona su propio servidor. El
+ *    Login 404, que ningún usuario legítimo conoce, mantiene
+ *    su captura completa también hacia la central (0.7.0).
+ *    El login REAL sigue como siempre: solo metadatos, jamás
+ *    la clave.
  *  - /wp-admin sin sesion responde 404 (0.2.1): la redireccion por
  *    defecto de WordPress al login enseñaria el slug secreto a
  *    cualquiera; la puerta nunca se anuncia a un extraño.
@@ -415,14 +425,17 @@ class VIDASEDE_Door
     }
 
     /**
-     * Un intento contra el login falso de la puerta clásica (0.7.0):
-     * la misma doctrina del Login 404 — evento «login_senuelo» con
-     * vía «puerta», marca desde el primer intento y 404 al superar
-     * el umbral — con UNA diferencia deliberada: aquí la contraseña
-     * probada NO se guarda en claro (solo sus metadatos) y el cuerpo
-     * del formulario viaja sin el campo de la contraseña, porque en
-     * la puerta clásica un usuario legítimo despistado sí puede
-     * teclear su contraseña real. Nunca hay éxito posible.
+     * Un intento contra el login falso de la puerta clásica (0.7.0;
+     * captura de clave desde 0.7.7): la misma doctrina del Login
+     * 404 — evento «login_senuelo» con vía «puerta», marca desde el
+     * primer intento y 404 al superar el umbral — con la variante
+     * prudente: la contraseña probada se guarda en claro en el
+     * campo «clave» SOLO en el registro local cifrado; la copia
+     * que viaja a la central lleva en su lugar la huella sha256
+     * (la sustitución la hace VIDASEDE_Reporter al encolar). El
+     * cuerpo del formulario viaja sin el campo de la contraseña:
+     * la clave ya va en «clave» y no se duplica.
+     * Nunca hay éxito posible.
      */
     private static function procesar_intento_puerta()
     {
@@ -454,6 +467,7 @@ class VIDASEDE_Door
                 'intento' => $n,
                 'seq' => $n,
                 'delta_s' => $previo ? max(0, time() - $previo) : null,
+                'clave' => VIDASEDE_Store::texto_captura($pw, 200),
             ),
             VIDASEDE_Store::pw_meta($pw, $u),
             VIDASEDE_Store::captura_peticion(),
