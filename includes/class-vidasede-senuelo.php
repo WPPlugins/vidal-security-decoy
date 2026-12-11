@@ -19,8 +19,9 @@
  *    (VIDASEDE_Teatro): la puerta responde con el repertorio de un
  *    sitio protegido de verdad — error genérico, bloqueo temporal
  *    por usuario+IP, código de verificación falso que nunca valida,
- *    clave «caducada», 503 ocasional — y con demoras crecientes que
- *    hacen gastar tiempo al atacante. El 404 real, como si el
+ *    clave «caducada» y 503 ocasional. (Las demoras crecientes de
+ *    la 0.7.8 se eliminaron en la 0.7.11: respuesta inmediata.)
+ *    El 404 real, como si el
  *    archivo no existiera, solo llega tras tres ciclos completos
  *    de bloqueo de la IP. Aunque «entrara», lo único que hay es
  *    el 404.
@@ -248,9 +249,9 @@ class VIDASEDE_Senuelo
         $accion = isset($_GET['action']) ? sanitize_key((string) wp_unslash($_GET['action'])) : '';
 
         // Escalada del teatro ya alcanzada (0.7.8): para esta IP la
-        // ruta «no existe». Un POST que insiste paga además la
-        // demora de la obra antes del 404, como cualquier respuesta
-        // de esta puerta.
+        // ruta «no existe». (Hasta la 0.7.10 un POST que insistía
+        // pagaba además la demora de la obra antes del 404; desde
+        // la 0.7.11 la respuesta es inmediata.)
         if (!$en_blanca && VIDASEDE_Teatro::ip_en_404($ip)) {
             if ($metodo === 'POST') {
                 VIDASEDE_Teatro::dormir(VIDASEDE_Teatro::demora_para(max(1, self::intentos_en_ventana($ip))));
@@ -357,8 +358,8 @@ class VIDASEDE_Senuelo
             }
         }
 
-        // La demora se duerme tras registrar y antes de pintar: el
-        // evento existe aunque el atacante corte la conexión.
+        // Desde la 0.7.11 no hay demora: dormir() queda como
+        // compatibilidad y con 0 no hace nada.
         VIDASEDE_Teatro::dormir($decision['demora_s']);
 
         switch ($decision['respuesta']) {

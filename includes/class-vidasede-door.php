@@ -17,9 +17,11 @@
  *    y la IP queda marcada desde el primero. Desde la 0.7.8 la
  *    respuesta la dirige el teatro (VIDASEDE_Teatro, compartido con
  *    el Login 404): bloqueos temporales por usuario+IP, códigos de
- *    verificación falsos, claves «caducadas», 503 ocasionales y
- *    demoras crecientes; el 404 de antes solo llega tras tres
- *    ciclos completos de bloqueo de la IP. Desde la 0.7.0 ya no hay
+ *    verificación falsos, claves «caducadas» y 503 ocasionales;
+ *    el 404 de antes solo llega tras tres
+ *    ciclos completos de bloqueo de la IP. (Las demoras crecientes
+ *    de la 0.7.8 se eliminaron en la 0.7.11: respuesta inmediata.)
+ *    Desde la 0.7.0 ya no hay
  *    espejismo al que desviar a nadie: detrás de la pantalla falsa
  *    no hay ningún panel, falso o verdadero.
  *  - DIFERENCIA con el Login 404 (0.7.7, variante prudente): la
@@ -399,7 +401,8 @@ class VIDASEDE_Door
         if ($accion === 'lostpassword' || $accion === 'retrievepassword') {
             if ($metodo === 'POST') {
                 // El restablecimiento falso también es un paso de la
-                // obra (0.7.8): tarda lo suyo, como todo en esta puerta.
+                // obra (0.7.8); desde la 0.7.11 responde al instante,
+                // como todo en esta puerta (la demora queda en 0).
                 $demora = 0.0;
                 $ip_o = VIDASEDE_Store::ip();
                 if ($ip_o === '' || !VIDASEDE_Store::en_blanca($ip_o)) {
@@ -459,10 +462,8 @@ class VIDASEDE_Door
      * «vidasede_codigo» y nunca valida), clave «caducada» o un 503
      * ocasional — y el 404 solo tras tres ciclos de bloqueo. El
      * evento anota la respuesta servida («respuesta»), la demora
-     * aplicada («demora_s») y la foto del estado («estado»); la
-     * demora se duerme DESPUÉS de registrar y antes de pintar la
-     * pantalla, para que el evento exista aunque el atacante corte.
-     * Nunca hay éxito posible.
+     * aplicada («demora_s», siempre 0 desde la 0.7.11) y la foto
+     * del estado («estado»). Nunca hay éxito posible.
      */
     private static function procesar_intento_puerta()
     {

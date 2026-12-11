@@ -4,7 +4,7 @@ Tags: security, honeypot, decoy, login, deception
 Requires at least: 5.8
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 0.7.10
+Stable tag: 0.7.11
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -122,6 +122,10 @@ This service is provided by Vidal Digital Miami. Terms of service: https://v8.vi
 The "Open a support ticket" button in the plugin panel opens https://vidalforensics.com/decoy-support.html in your browser with the site URL, the plugin version and the form language prefilled. This happens only when you click the button; nothing is sent in the background.
 
 == Changelog ==
+
+= 0.7.11 =
+* Removed the tarpit delays on the decoy routes: the fake door now answers immediately, so an attack no longer holds the site's own server processes.
+* Cambio: fuera el tarpit de las puertas falsas. La demora irregular de la 0.7.8 (base al azar de 3 a 12 segundos que crecía 1,5 s por intento previo de la IP, con techo de 20 s, más el jitter corto de las vistas) dejaba ocupado un proceso del propio servidor por cada respuesta falsa; en un hosting compartido, bajo una campaña distribuida, el sitio podía agotar sus procesos defendiéndose. Desde la 0.7.11 el Login 404 y el login falso de wp-login.php responden al instante. No cambia nada más: el teatro sigue intacto (bloqueos, código de verificación falso, clave «caducada», 503 ocasional, 404 tras tres ciclos), la detección, la marca desde el primer intento y el reporte a la red no dependen de la espera, y los eventos siguen anotando «demora_s» (ahora siempre 0) por compatibilidad del registro. La trampa del login real conserva su tarpit corto de siempre: eso es la puerta de verdad, no la falsa.
 
 = 0.7.10 =
 * Arreglo: cada sitio tiene por fin SU carpeta de almacén. En las cuentas de hosting con varios WordPress en dominios añadidos, la carpeta privada preferida era la misma para todas las instalaciones hermanas (la del directorio que comparten), pero cada sitio cifra su evidencia con su propia clave: con el rescate de la 0.7.9, cada sitio que actuaba apartaba como ilegibles los ficheros del hermano, y las tablas locales se borraban unas a otras en cadena. Ahora el nombre de la carpeta lleva un sufijo propio de cada sitio, derivado de su ruta de instalación (no del dominio: mudarse de dominio no mueve el almacén), y el directorio compartido heredado ya no recibe datos nuevos.

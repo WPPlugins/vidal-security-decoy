@@ -47,18 +47,21 @@
  * la instalación con la IP y el usuario. Distinta entre atacantes,
  * idéntica para el mismo atacante en cada visita.
  *
- * EL TARPIT (hacerles gastar): cada respuesta de una puerta falsa
- * —intentos, códigos del 2FA, restablecimientos y hasta las vistas
- * de la pantalla, estas con un jitter corto— duerme una demora
- * irregular: base al azar de 3 a 12 segundos que crece 1,5 s por
- * intento previo de la misma IP en la ventana, con techo de 20 s.
- * El total por petición queda siempre por debajo de 25 s, con
- * margen sobre el max_execution_time típico del hosting. Solo las
- * rutas falsas duermen: el login real y el resto del sitio no se
- * tocan (la trampa del login real conserva su propio tarpit corto
- * de siempre). La demora aplicada viaja en el evento («demora_s»)
- * y la respuesta servida también («respuesta»), para que el
+ * SIN TARPIT (0.7.11): hasta la 0.7.10 cada respuesta de una
+ * puerta falsa dormía una demora irregular (base al azar de 3 a
+ * 12 segundos que crecía 1,5 s por intento previo de la IP, con
+ * techo de 20 s), para hacer gastar tiempo al atacante. Fuera:
+ * esa espera dejaba ocupado un proceso del PROPIO servidor, y en
+ * un hosting compartido, bajo una campaña distribuida, el sitio
+ * podía agotar sus procesos defendiéndose — el remedio salía más
+ * caro que el ataque. Desde la 0.7.11 las puertas falsas
+ * responden de inmediato: la detección, la marca y el reporte a
+ * la red no dependen de la espera. El campo «demora_s» del evento
+ * se conserva (siempre 0) por compatibilidad del registro, y la
+ * respuesta servida («respuesta») sigue viajando, para que el
  * estudio de la red aprenda qué obra funciona con cada atacante.
+ * (La trampa del login real conserva su propio tarpit corto de
+ * siempre: eso es la puerta de verdad, no esta obra.)
  *
  * Sin ajustes nuevos: el teatro va siempre activo mientras la
  * puerta falsa lo esté (doctrina de la casa: lo que debe ir
@@ -78,12 +81,6 @@ class VIDASEDE_Teatro
     const PASO_2FA_TTL  = 600;   // s: cuánto dura el paso «código pendiente»
     const CICLOS_404    = 3;     // ciclos de bloqueo tras los que la ruta «desaparece»
     const FLAG404_TTL   = 600;   // s: cuánto dura la desaparición (se renueva si insiste)
-    const DEMORA_BASE_MIN_MS = 3000;
-    const DEMORA_BASE_MAX_MS = 12000;
-    const DEMORA_POR_INTENTO_MS = 1500;
-    const DEMORA_TOPE_MS = 20000; // techo duro: total por petición < 25 s
-    const VISTA_MIN_MS = 200;
-    const VISTA_MAX_MS = 900;
 
     // ---------------------------------------------------------------
     // La personalidad: función determinista de (semilla, IP, usuario)
@@ -218,30 +215,29 @@ class VIDASEDE_Teatro
     }
 
     // ---------------------------------------------------------------
-    // El tarpit: cuánto duerme esta respuesta (sin dormir todavía)
+    // Sin tarpit (0.7.11): las puertas falsas responden al instante
     // ---------------------------------------------------------------
 
     /**
-     * Demora de un intento contra una puerta falsa, en segundos:
-     * base irregular de 3–12 s que crece con los intentos previos
-     * de la IP en la ventana, con techo de 20 s. Nunca, sumada al
-     * proceso normal de la petición, acerca al límite de 25 s.
+     * Demora de un intento contra una puerta falsa, en segundos.
+     * Desde la 0.7.11 siempre 0: la espera irregular de la 0.7.8
+     * (3–12 s + 1,5 s por intento, techo 20 s) se eliminó porque
+     * dejaba procesos del propio servidor ocupados durante el
+     * ataque. La función se conserva para que las puertas sigan
+     * anotando «demora_s» en el evento sin cambiar su código.
      */
     public static function demora_para($n_ip)
     {
-        $base = wp_rand(self::DEMORA_BASE_MIN_MS, self::DEMORA_BASE_MAX_MS);
-        $extra = max(0, (int) $n_ip - 1) * self::DEMORA_POR_INTENTO_MS;
-        $ms = min(self::DEMORA_TOPE_MS, $base + $extra);
-        return round($ms / 1000, 1);
+        return 0.0;
     }
 
-    /** Demora corta de una vista de la pantalla falsa (0,2–0,9 s): la página «tarda en cargar». */
+    /** Demora de una vista de la pantalla falsa: también 0 desde la 0.7.11 (antes, un jitter de 0,2–0,9 s). */
     public static function demora_vista()
     {
-        return round(wp_rand(self::VISTA_MIN_MS, self::VISTA_MAX_MS) / 1000, 1);
+        return 0.0;
     }
 
-    /** Duerme los segundos indicados (0 = nada). El único sleep del teatro. */
+    /** Compatibilidad: ya nadie duerme; con 0 no hace nada, como antes. */
     public static function dormir($segundos)
     {
         $ms = (int) round(((float) $segundos) * 1000);
@@ -256,9 +252,8 @@ class VIDASEDE_Teatro
 
     /**
      * Decide la respuesta de la obra para este envío y actualiza el
-     * estado. NO duerme ni pinta nada: devuelve la decisión y la
-     * demora que la puerta debe aplicar (con dormir()) antes de
-     * servir la pantalla, para que el evento pueda registrarla.
+     * estado. NO pinta nada: devuelve la decisión (con «demora_s»
+     * siempre a 0 desde la 0.7.11) para que el evento la registre.
      *
      * @param string $ip        IP del visitante ('' si no hay).
      * @param string $usuario   Usuario probado en el envío.
