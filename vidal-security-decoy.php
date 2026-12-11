@@ -2,8 +2,8 @@
 /**
  * Plugin Name:       Vidal Security Decoy
  * Plugin URI:        https://vidalforensics.com
- * Description:       El Login 404: una pantalla de login en una ruta tuya detrás de la que no hay nada. Cada intento queda registrado desde el primero con toda la evidencia que el atacante envía (usuario y contraseña probados, navegador, cabeceras, cookies y el cuerpo del formulario), la IP queda marcada y reportada a la red de Vidal, y al insistir la ruta le devuelve un 404. Con puerta secreta para tu login real, lista blanca manual y cuarentena de red. Gratis con licencia FREE opcional.
- * Version:           0.7.11
+ * Description:       El Login 404: una pantalla de login en una ruta tuya detrás de la que no hay nada. Cada intento queda registrado desde el primero con toda la evidencia que el atacante envía (usuario y contraseña probados, navegador, cabeceras, cookies y el cuerpo del formulario), la IP queda marcada, bloqueada al instante en todo el sitio y reportada a la red de Vidal en el momento, y al insistir la ruta le devuelve un 404. Con puerta secreta para tu login real, lista blanca manual y cuarentena de red. Gratis con licencia FREE opcional.
+ * Version:           0.7.12
  * Author:            Vidal Digital Miami
  * Author URI:        https://vidaldigitalmiami.com
  * License:           GPL-2.0-or-later
@@ -17,7 +17,7 @@ if (!defined('ABSPATH')) {
     exit;
 }
 
-define('VIDASEDE_VERSION', '0.7.11');
+define('VIDASEDE_VERSION', '0.7.12');
 
 require_once __DIR__ . '/includes/vidal-contador.php';
 // El actualizador del canal propio es la UNICA pieza que el paquete de
@@ -29,6 +29,7 @@ if (file_exists(__DIR__ . '/includes/class-vidasede-updater.php')) {
 require_once __DIR__ . '/includes/class-vidasede-store.php';
 require_once __DIR__ . '/includes/class-vidasede-teatro.php';
 require_once __DIR__ . '/includes/class-vidasede-reporter.php';
+require_once __DIR__ . '/includes/class-vidasede-bloqueo.php';
 require_once __DIR__ . '/includes/class-vidasede-red.php';
 require_once __DIR__ . '/includes/class-vidasede-parte.php';
 require_once __DIR__ . '/includes/class-vidasede-pro.php';
@@ -401,6 +402,17 @@ add_filter('network_site_url', array('VIDASEDE_Door', 'filtrar_site_url'), 10, 3
 // falsos, claves «caducadas») y la ruta solo «desaparece»
 // (404) tras tres ciclos completos de bloqueo de la IP.
 add_action('init', array('VIDASEDE_Senuelo', 'gancho_init'), 1);
+
+// El bloqueo instantáneo (0.7.12): al primer toque de una puerta
+// falsa, la IP queda bloqueada en todo el sitio durante 24 horas y
+// su reporte a la red sale en el momento (lo impone
+// VIDASEDE_Bloqueo::aplicar desde las dos puertas). Este vigilante
+// corre en init con prioridad 0 — antes que las puertas (1) y que
+// la trampa (10) — para que una IP bloqueada reciba un 403 en
+// cualquier ruta, la real incluida, sin excepciones que no sean la
+// lista blanca, la sesión válida en curso, la llave de rescate del
+// dueño y el propio wp-cron.
+add_action('init', array('VIDASEDE_Bloqueo', 'gancho_init'), 0);
 
 // Reportero de red.
 add_action('vidasede_reportar_eventos', array('VIDASEDE_Reporter', 'enviar'));

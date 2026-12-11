@@ -1193,13 +1193,16 @@ class VIDASEDE_Store
     private static function leer_marcas()
     {
         $dir = self::dir();
-        if (!$dir) { return array('ips' => array(), 'blanca' => array(), 'red' => array()); }
+        if (!$dir) { return array('ips' => array(), 'blanca' => array(), 'red' => array(), 'bloqueos' => array()); }
         $d = self::leer_json($dir . '/marcas.json');
         if (!is_array($d) || !isset($d['ips'], $d['blanca'])) {
-            return array('ips' => array(), 'blanca' => array(), 'red' => array());
+            return array('ips' => array(), 'blanca' => array(), 'red' => array(), 'bloqueos' => array());
         }
         if (!isset($d['red']) || !is_array($d['red'])) {
             $d['red'] = array(); // instalaciones anteriores a la 0.3.0
+        }
+        if (!isset($d['bloqueos']) || !is_array($d['bloqueos'])) {
+            $d['bloqueos'] = array(); // instalaciones anteriores a la 0.7.12
         }
         return $d;
     }
@@ -1267,6 +1270,7 @@ class VIDASEDE_Store
         self::cambiar_marcas(function (&$m) use ($ip) {
             $m['blanca'][$ip] = time();
             unset($m['ips'][$ip]);
+            unset($m['bloqueos'][$ip]); // Bendecir también levanta el bloqueo instantáneo (0.7.12).
         });
     }
 
@@ -1424,6 +1428,63 @@ class VIDASEDE_Store
         return isset($m['red'][$ip]) && (int) $m['red'][$ip] > time();
     }
 
+    // ---------------------------------------------------------------
+    // Bloqueo instantaneo (0.7.12) — el cajon «bloqueos» de
+    // marcas.json: ip => {desde, hasta, via, toques}. Lo escribe
+    // VIDASEDE_Bloqueo al primer toque de una puerta falsa y lo
+    // hace cumplir su vigilante en cada peticion. Vive separado de
+    // las marcas a proposito: una marca ANOTA a la IP (y con el
+    // Modo Escudo la frena en el login); un bloqueo instantaneo
+    // CIERRA el sitio entero a esa IP desde el primer intento
+    // contra una puerta donde no existe ningun usuario legitimo.
+    // ---------------------------------------------------------------
+
+    public static function bloquear($ip, $horas, $via = '')
+    {
+        if (!filter_var($ip, FILTER_VALIDATE_IP)) { return; }
+        self::cambiar_marcas(function (&$m) use ($ip, $horas, $via) {
+            $ahora = time();
+            if (!isset($m['bloqueos'][$ip]) || (int) ($m['bloqueos'][$ip]['hasta'] ?? 0) <= $ahora) {
+                $m['bloqueos'][$ip] = array('desde' => $ahora, 'hasta' => 0, 'via' => (string) $via, 'toques' => 0);
+            }
+            $m['bloqueos'][$ip]['hasta'] = $ahora + min(720, max(1, (int) $horas)) * HOUR_IN_SECONDS;
+            $m['bloqueos'][$ip]['toques'] = (int) ($m['bloqueos'][$ip]['toques'] ?? 0) + 1;
+            if ((string) $via !== '') {
+                $m['bloqueos'][$ip]['via'] = (string) $via;
+            }
+            // Limpieza de paso: fuera los bloqueos caducados ajenos.
+            foreach ($m['bloqueos'] as $k => $b) {
+                if ($k !== $ip && (int) ($b['hasta'] ?? 0) <= $ahora) {
+                    unset($m['bloqueos'][$k]);
+                }
+            }
+        });
+    }
+
+    public static function esta_bloqueada($ip)
+    {
+        if (!$ip || self::en_blanca($ip)) { return false; }
+        $m = self::leer_marcas();
+        return isset($m['bloqueos'][$ip]) && (int) ($m['bloqueos'][$ip]['hasta'] ?? 0) > time();
+    }
+
+    public static function bloqueos_activos()
+    {
+        $m = self::leer_marcas();
+        $out = array();
+        foreach ((array) $m['bloqueos'] as $ip => $d) {
+            if (is_array($d) && (int) ($d['hasta'] ?? 0) > time()) {
+                $out[$ip] = $d;
+            }
+        }
+        return $out;
+    }
+
+    public static function total_bloqueos()
+    {
+        return count(self::bloqueos_activos());
+    }
+
     public static function fallos_en_ventana($ip, $ventana_seg)
     {
         $m = self::leer_marcas();
@@ -1452,6 +1513,6 @@ class VIDASEDE_Store
 
     public static function vaciar_marcas()
     {
-        self::cambiar_marcas(function (&$m) { $m['ips'] = array(); });
+        self::cambiar_marcas(function (&$m) { $m['ips'] = array(); $m['bloqueos'] = array(); });
     }
 }

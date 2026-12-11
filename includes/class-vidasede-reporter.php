@@ -42,6 +42,15 @@
  *    errores, version de cuarentena), y un cron horario lo dispara
  *    aunque la cola este vacia: el silencio de un sitio sano tiene
  *    que poder distinguirse del silencio de un sitio muerto.
+ *  - Prioridad inmediata (0.7.12): cuando una IP gana el bloqueo
+ *    instantaneo (VIDASEDE_Bloqueo), su evento «bloqueo_instantaneo»
+ *    no espera al drenado programado: VIDASEDE_Bloqueo registra una
+ *    funcion de apagado que llama a enviar() al terminar la
+ *    respuesta del intento, y la cola entera — latido fresco,
+ *    intento, marca y bloqueo — viaja en ese lote. Bruno lo trata
+ *    como cuarentena inmediata por la marca «instantaneo» del
+ *    evento. Si ese envio no puede salir, la cola espera al
+ *    siguiente intento de siempre: nada se pierde.
  */
 
 if (!defined('ABSPATH')) {
@@ -99,7 +108,7 @@ class VIDASEDE_Reporter
             'honeytoken_backup' => 1, 'canario_usado' => 1,
             'honeytoken_wpconfig' => 1, 'escudo_bloqueo' => 1,
             'regalo_visto' => 1, 'login_senuelo' => 1,
-            'login_senuelo_senal' => 1,
+            'login_senuelo_senal' => 1, 'bloqueo_instantaneo' => 1,
         );
         if (empty($utiles[$ev['tipo'] ?? ''])) { return; }
         $ev = self::para_la_red($ev);

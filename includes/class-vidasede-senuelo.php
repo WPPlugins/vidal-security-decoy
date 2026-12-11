@@ -15,6 +15,10 @@
  *    intento viaja a la central (evento «login_senuelo» + evento
  *    «ip_marcada»), para que Bruno la meta en cuarentena y sea
  *    elegible para las denuncias automáticas.
+ *  - Desde la 0.7.12, además, ese primer intento BLOQUEA la IP al
+ *    instante en todo el sitio durante 24 h y el reporte sale en el
+ *    momento (evento «bloqueo_instantaneo»): lo aplica y lo hace
+ *    cumplir VIDASEDE_Bloqueo.
  *  - La ESCALADA la dirige desde la 0.7.8 el teatro compartido
  *    (VIDASEDE_Teatro): la puerta responde con el repertorio de un
  *    sitio protegido de verdad — error genérico, bloqueo temporal
@@ -356,6 +360,16 @@ class VIDASEDE_Senuelo
             if (class_exists('VIDASEDE_Pro')) {
                 VIDASEDE_Pro::quiza_alertar('ip_marcada');
             }
+        }
+
+        // Bloqueo instantáneo (0.7.12): el primer toque de esta
+        // puerta cierra el sitio entero a esta IP durante 24 horas
+        // y su reporte a la red sale en el momento, sin esperar al
+        // envío programado (ver VIDASEDE_Bloqueo). La respuesta a
+        // ESTE intento sigue siendo la del teatro; el bloqueo manda
+        // desde la siguiente petición.
+        if ($ip !== '' && !$en_blanca) {
+            VIDASEDE_Bloqueo::aplicar($ip, 'login_senuelo');
         }
 
         // Desde la 0.7.11 no hay demora: dormir() queda como

@@ -231,6 +231,7 @@ class VIDASEDE_Admin
         $l[] = 'lote_en_vuelo: ' . $vuelo_txt;
         $l[] = 'proximo_envio_red: ' . ($prox ? gmdate('Y-m-d H:i:s', (int) $prox) . ' UTC' : 'NO PROGRAMADO');
         $l[] = 'ips_marcadas: ' . count(VIDASEDE_Store::ips_marcadas());
+        $l[] = 'bloqueos_instantaneos: ' . VIDASEDE_Store::total_bloqueos();
         $l[] = 'modo_escudo: ' . ((int) get_option('vidasede_escudo', 0) ? 'activado' : 'desactivado');
         $l[] = 'puerta_secreta: ' . $puerta;
         $l[] = 'login_senuelo: ' . (VIDASEDE_Senuelo::activa() ? VIDASEDE_Senuelo::ruta() . ' (siempre activo)' : 'sin servir (ruta invalida o multisite)');
@@ -690,6 +691,8 @@ class VIDASEDE_Admin
                 . 'real completado): <strong>' . esc_html((string) VIDASEDE_Store::total_blanca()) . '</strong>.</p>'
                 . '<p><strong>Eventos en cola para la red:</strong> ' . esc_html((string) VIDASEDE_Reporter::pendientes())
                 . ' <span style="color:#666;">(viajan solos a la central dos veces al día; si la central cae, esperan aquí y la trampa no depende de nadie)</span>'
+                . '<br><strong>Bloqueos instantáneos activos:</strong> ' . esc_html((string) VIDASEDE_Store::total_bloqueos())
+                . ' <span style="color:#666;">(IPs que tocaron una puerta falsa: bloqueadas en todo el sitio desde el primer intento, durante 24 horas, y reportadas a la red en el momento)</span>'
                 . '<br><strong>Red de señuelos:</strong> ' . $red_txt // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Network status line built by the plugin itself from escaped counts and fixed text; it contains no user input.
                 . '</p>'
                 . '</div>';
@@ -907,6 +910,24 @@ class VIDASEDE_Admin
             echo '</tbody></table>';
         }
 
+        // Bloqueos instantáneos (0.7.12): la lista que el vigilante
+        // hace cumplir en todo el sitio, con su contador.
+        $bloqueos = VIDASEDE_Store::bloqueos_activos();
+        echo '<h2>IPs con bloqueo instantáneo (' . esc_html((string) count($bloqueos)) . ')</h2>'
+            . '<p style="max-width:860px;">Desde la 0.7.12, el primer intento contra una puerta falsa (el Login 404 o el login falso de <code>wp-login.php</code>) bloquea la IP <strong>al instante en todo el sitio</strong> durante 24 horas — cualquier ruta, también tu login real — y su reporte a la red sale en el momento, sin esperar al envío programado. La lista blanca, las sesiones con login válido y tu llave de rescate quedan fuera, como siempre.</p>';
+        if (!$bloqueos) {
+            echo '<p>Ninguna.</p>';
+        } else {
+            echo '<table class="widefat striped" style="max-width:680px;"><thead><tr><th>IP</th><th>Puerta</th><th>Desde</th><th>Bloqueada hasta</th></tr></thead><tbody>';
+            foreach ($bloqueos as $ip => $v) {
+                $via_txt = (($v['via'] ?? '') === 'puerta') ? 'wp-login.php (puerta clásica)' : 'Login 404';
+                echo '<tr><td>' . esc_html($ip) . '</td><td>' . esc_html($via_txt) . '</td>'
+                    . '<td>' . esc_html(date_i18n('Y-m-d H:i', (int) ($v['desde'] ?? 0))) . '</td>'
+                    . '<td>' . esc_html(date_i18n('Y-m-d H:i', (int) ($v['hasta'] ?? 0))) . '</td></tr>';
+            }
+            echo '</tbody></table>';
+        }
+
         echo '<h2>Marcar una IP a mano (lista negra)</h2>'
             . '<p style="max-width:860px;">¿Ves una IP sospechosa en tus registros? Márcala aquí sin esperar a que falle contraseñas: '
             . 'desde ese momento queda marcada, y con el Modo Escudo activo queda bloqueada de verdad en el login. '
@@ -948,6 +969,14 @@ class VIDASEDE_Admin
                     echo '<tr style="background:#fdecec;"><td>' . esc_html(date_i18n('m-d H:i', (int) ($e['ts'] ?? 0))) . '</td>'
                         . '<td><strong style="color:#b32d2e;">🟥 INTENTÓ EL LOGIN 404</strong> <span style="color:#666;">(login_senuelo)</span></td>'
                         . '<td><strong style="color:#b32d2e;">' . esc_html($e['ip'] ?? '') . '</strong></td><td>' . esc_html((string) $det) . '</td></tr>';
+                } elseif (($e['tipo'] ?? '') === 'bloqueo_instantaneo') {
+                    // El bloqueo instantáneo (0.7.12): la IP tocó una
+                    // puerta falsa y quedó bloqueada en todo el sitio
+                    // al momento. En rojo oscuro, como el intento.
+                    $via_txt = (($e['via'] ?? '') === 'puerta') ? 'puerta clásica (wp-login.php)' : 'Login 404';
+                    echo '<tr style="background:#fdecec;"><td>' . esc_html(date_i18n('m-d H:i', (int) ($e['ts'] ?? 0))) . '</td>'
+                        . '<td><strong style="color:#b32d2e;">🚫 BLOQUEO INSTANTÁNEO</strong> <span style="color:#666;">(bloqueo_instantaneo)</span></td>'
+                        . '<td><strong style="color:#b32d2e;">' . esc_html($e['ip'] ?? '') . '</strong></td><td>' . esc_html('Tocó la ' . $via_txt . ': bloqueada en todo el sitio durante ' . (string) ((int) ($e['horas'] ?? 24)) . ' h y reportada en el momento.') . '</td></tr>';
                 } else {
                     echo '<tr><td>' . esc_html(date_i18n('m-d H:i', (int) ($e['ts'] ?? 0))) . '</td><td>' . esc_html($e['tipo'] ?? '') . '</td>'
                         . '<td>' . esc_html($e['ip'] ?? '') . '</td><td>' . esc_html((string) $det) . '</td></tr>';
@@ -967,7 +996,7 @@ class VIDASEDE_Admin
             . '<tr><th>Puerta secreta</th><td><input type="hidden" name="vidasede_puerta_present" value="1"><label><input type="checkbox" name="vidasede_puerta_activa" value="1"' . checked(1, (int) get_option(VIDASEDE_Door::OPT_ACTIVA, 0), false) . '> Mover mi login real a una dirección secreta y dejar el login falso en wp-login.php</label></td></tr>'
             . '<tr><th>Mi slug secreto</th><td>' . esc_html(home_url('/')) . '<input type="text" name="vidasede_puerta_slug" value="' . esc_attr(VIDASEDE_Door::slug()) . '" placeholder="' . esc_attr('acceso-' . VIDASEDE_Store::codigo('puerta')) . '" size="28"> <span class="description">minúsculas, números y guiones; 3–48 caracteres. Ej.: la casa, un apodo, algo que solo tú sepas — no el nombre del sitio.</span></td></tr>'
             . '<tr><th>Login 404</th><td><input type="hidden" name="vidasede_senuelo_present" value="1"><strong>Activo</strong> — pantalla de login falsa en su propia ruta (detrás no hay nada: ningún intento entra nunca). Siempre activo desde la 0.7.4: no se puede apagar; solo puedes cambiar su ruta aquí abajo.</td></tr>'
-            . '<tr><th>Ruta del Login 404</th><td>' . esc_html(home_url('/')) . '<input type="text" name="vidasede_senuelo_ruta" value="' . esc_attr(VIDASEDE_Senuelo::ruta()) . '" placeholder="login.php" size="28"> <span class="description">minúsculas, números y guiones, con o sin «.php»; 3–48 caracteres. Desde el primer intento la IP queda marcada y reportada; al llegar al umbral de fallos de arriba, la ruta le devuelve un 404.</span></td></tr>'
+            . '<tr><th>Ruta del Login 404</th><td>' . esc_html(home_url('/')) . '<input type="text" name="vidasede_senuelo_ruta" value="' . esc_attr(VIDASEDE_Senuelo::ruta()) . '" placeholder="login.php" size="28"> <span class="description">minúsculas, números y guiones, con o sin «.php»; 3–48 caracteres. Desde el primer intento la IP queda marcada, bloqueada al instante en todo el sitio (0.7.12) y reportada en el momento; al llegar al umbral de fallos de arriba, la ruta le devuelve un 404.</span></td></tr>'
             . '<tr><th>Lista blanca manual</th><td><textarea name="vidasede_lista_blanca" rows="4" cols="40" placeholder="140.248.44.1&#10;140.248.44.0/24">' . esc_textarea(implode("\n", VIDASEDE_Store::lista_blanca_manual())) . '</textarea><br><span class="description">Una por línea: una IP exacta o un rango CIDR (IPv4 o IPv6). Es <strong>permanente</strong> y manda sobre todo — también sobre la cuarentena de la red: desde estas direcciones los intentos se anotan en el registro, pero la IP no se marca ni se bloquea (en el Login 404, sin marca y sin escalada al 404). La bendición automática de 24 horas al entrar con tu contraseña sigue existiendo en paralelo. Las líneas que no sean una IP ni un CIDR válido se rechazan al guardar y se te avisa cuáles fueron.</span></td></tr>'
             . '<tr><th>Alertas por correo ' . ($pro ? '' : '(Pro)') . '</th><td><label><input type="checkbox" name="vidasede_alertas" value="1"' . checked(1, (int) get_option('vidasede_alertas', 1), false) . ($pro ? '' : ' disabled') . '> Avisarme al correo cuando un canario cante o una IP caiga en la trampa (máx. 1 por tipo y hora)</label></td></tr>'
             . '<tr><th>Modo Escudo ' . ($pro ? '' : '(Pro)') . '</th><td><label><input type="checkbox" name="vidasede_escudo" value="1"' . checked(1, (int) get_option('vidasede_escudo', 0), false) . ($pro ? '' : ' disabled') . '> Bloquear DE VERDAD el acceso de las IPs marcadas (la contraseña correcta de una cuenta real siempre entra y bendice su IP)</label></td></tr></table>'
@@ -1004,6 +1033,6 @@ class VIDASEDE_Admin
         }
 
         echo '<p style="color:#666;max-width:860px;">Vidal Security Decoy ' . esc_html(VIDASEDE_VERSION) . ' · Parte de la familia Vidal Security. '
-            . 'La trampa no bloquea a nadie: el castigo, si llega, lo decide la red fuera de tu sitio.</p></div>';
+            . 'Quien toca una puerta falsa queda bloqueado al instante en todo el sitio (0.7.12); el castigo de red, si llega, lo decide la central fuera de tu sitio.</p></div>';
     }
 }

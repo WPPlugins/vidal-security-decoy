@@ -526,6 +526,16 @@ class VIDASEDE_Door
             }
         }
 
+        // Bloqueo instantáneo (0.7.12): el primer toque de esta
+        // puerta cierra el sitio entero a esta IP durante 24 horas
+        // y su reporte a la red sale en el momento, sin esperar al
+        // envío programado (ver VIDASEDE_Bloqueo). La respuesta a
+        // ESTE intento sigue siendo la del teatro; el bloqueo manda
+        // desde la siguiente petición.
+        if ($ip !== '' && !$en_blanca) {
+            VIDASEDE_Bloqueo::aplicar($ip, 'puerta');
+        }
+
         VIDASEDE_Teatro::dormir($decision['demora_s']);
 
         switch ($decision['respuesta']) {
