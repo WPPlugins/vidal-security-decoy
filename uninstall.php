@@ -18,6 +18,7 @@ delete_option('vidasede_reportar');
 delete_option('vidasede_alertas');
 delete_option('vidasede_escudo');
 delete_option('vidasede_puerta_activa');
+delete_option('vidasede_puerta_invisible');
 delete_option('vidasede_puerta_slug');
 delete_option('vidasede_puerta_rescate');
 delete_option('vidasede_senuelo_activo');

@@ -43,6 +43,21 @@
  *  - /wp-admin sin sesion responde 404 (0.2.1): la redireccion por
  *    defecto de WordPress al login enseñaria el slug secreto a
  *    cualquiera; la puerta nunca se anuncia a un extraño.
+ *  - Puerta invisible (0.7.16, OPCIÓN del dueño, apagada por
+ *    defecto): con el modo activo, la propia puerta secreta
+ *    responde 404 — como si no existiera: sin formulario, sin
+ *    redirección, sin pistas — a toda IP que NO esté en la lista
+ *    blanca (la manual de Ajustes, la misma que exime de marcas
+ *    y bloqueos, más la bendición automática vigente). Las IPs
+ *    de la lista ven la puerta como siempre. Las entradas por
+ *    IDENTIDAD del dueño no dependen de la IP y siguen abiertas
+ *    desde cualquier dirección: la llave de rescate (también si
+ *    se añade a la propia URL de la puerta) y cualquier sesión
+ *    válida en curso. El 404 se ciñe a la ruta del login real:
+ *    admin-ajax, REST y el resto de rutas no se tocan. Con la
+ *    lista blanca vacía, la puerta no se ve desde ninguna IP:
+ *    es la elección del dueño y el aviso junto al interruptor
+ *    lo dice antes de activarlo.
  *  - Una sesion real jamas ve el señuelo: si ya estas dentro, la
  *    puerta clasica sigue siendo la de verdad para ti.
  *  - Llave de rescate: /wp-login.php?vidasede_rescate=<clave> muestra el
@@ -63,9 +78,10 @@ if (!defined('ABSPATH')) {
 
 class VIDASEDE_Door
 {
-    const OPT_ACTIVA  = 'vidasede_puerta_activa';
-    const OPT_SLUG    = 'vidasede_puerta_slug';
-    const OPT_RESCATE = 'vidasede_puerta_rescate';
+    const OPT_ACTIVA    = 'vidasede_puerta_activa';
+    const OPT_SLUG      = 'vidasede_puerta_slug';
+    const OPT_RESCATE   = 'vidasede_puerta_rescate';
+    const OPT_INVISIBLE = 'vidasede_puerta_invisible';
 
     // ---------------------------------------------------------------
     // El slug: validacion pura (sin WordPress, testeable)
@@ -125,6 +141,17 @@ class VIDASEDE_Door
         return self::slug_valido(self::slug());
     }
 
+    /**
+     * La puerta invisible (0.7.16): opción del dueño, APAGADA por
+     * defecto — sin opción guardada vale 0, así que ni al instalar
+     * ni al actualizar cambia nada hasta que el dueño la encienda
+     * en Ajustes, con su aviso delante.
+     */
+    public static function invisible()
+    {
+        return (int) get_option(self::OPT_INVISIBLE, 0) === 1;
+    }
+
     public static function rescate()
     {
         $k = (string) get_option(self::OPT_RESCATE, '');
@@ -182,8 +209,9 @@ class VIDASEDE_Door
     /**
      * Devuelve 'real' (servir el login autentico en la puerta secreta),
      * 'senuelo' (servir el login falso en la puerta clasica), '404'
-     * (fingir que /wp-admin no existe para quien no tiene sesion) o
-     * 'pasar' (no tocar nada).
+     * (fingir que la ruta no existe: /wp-admin sin sesion, o la propia
+     * puerta secreta con la puerta invisible activa para una IP que
+     * no esta en la lista blanca) o 'pasar' (no tocar nada).
      */
     public static function decidir(array $c)
     {
@@ -194,11 +222,25 @@ class VIDASEDE_Door
         if ($slug === '') {
             return 'pasar';
         }
-        if (!empty($c['bonitas'])) {
-            if (($c['ruta'] ?? '') === $slug) {
-                return 'real';
+        $es_puerta_real = !empty($c['bonitas'])
+            ? (($c['ruta'] ?? '') === $slug)
+            : (($c['param_puerta'] ?? '') === $slug);
+        if ($es_puerta_real) {
+            // Puerta invisible (0.7.16): con el modo activo, la
+            // puerta real «no existe» para quien no esté en la
+            // lista blanca — el mismo 404 seco de /wp-admin, sin
+            // formulario ni redirección. Las entradas por
+            // identidad del dueño mandan sobre el modo: la llave
+            // de rescate (vale también añadida a la propia URL de
+            // la puerta) y una sesión válida en curso entran
+            // desde cualquier IP, como manda la regla de que el
+            // candado nunca puede dejar fuera al dueño.
+            if (!empty($c['invisible'])
+                && empty($c['en_blanca'])
+                && empty($c['rescate_ok'])
+                && empty($c['sesion_real'])) {
+                return '404';
             }
-        } elseif (($c['param_puerta'] ?? '') === $slug) {
             return 'real';
         }
         if (!empty($c['es_login'])) {
@@ -230,6 +272,7 @@ class VIDASEDE_Door
         $home_path = wp_parse_url(home_url(), PHP_URL_PATH);
         $rescate = isset($_GET['vidasede_rescate']) ? sanitize_text_field(wp_unslash($_GET['vidasede_rescate'])) : '';
         $ruta = self::ruta_limpia($uri, is_string($home_path) ? $home_path : '');
+        $ip = VIDASEDE_Store::ip();
         return array(
             'activa'       => self::activa(),
             'slug'         => self::slug(),
@@ -241,6 +284,13 @@ class VIDASEDE_Door
             'pagenow'      => isset($GLOBALS['pagenow']) ? (string) $GLOBALS['pagenow'] : '',
             'sesion_real'  => is_user_logged_in(),
             'rescate_ok'   => $rescate !== '' && hash_equals(self::rescate(), $rescate),
+            // La puerta invisible (0.7.16): el modo y la lista
+            // blanca se resuelven con el comprobador central del
+            // almacén — el mismo que exime de marcas y bloqueos
+            // (lista manual de Ajustes + bendición automática).
+            // No hay un segundo matcher.
+            'invisible'    => self::invisible(),
+            'en_blanca'    => $ip !== '' && VIDASEDE_Store::en_blanca($ip),
         );
     }
 
