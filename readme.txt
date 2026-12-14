@@ -4,7 +4,7 @@ Tags: security, honeypot, decoy, login, deception
 Requires at least: 5.8
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 0.7.12
+Stable tag: 0.7.14
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -122,6 +122,16 @@ This service is provided by Vidal Digital Miami. Terms of service: https://v8.vi
 The "Open a support ticket" button in the plugin panel opens https://vidalforensics.com/decoy-support.html in your browser with the site URL, the plugin version and the form language prefilled. This happens only when you click the button; nothing is sent in the background.
 
 == Changelog ==
+
+= 0.7.14 =
+* New: server-level denial. Instant blocks are now also written into the site's .htaccess, between the plugin's own markers, as one mod_rewrite denial per blocked IP — the rules run before any page cache, so on sites with a full-page cache (LiteSpeed Cache and similar) a blocked IP is refused across the whole site, not only at the never-cached login. Only instant blocks go into the file (the set is small and rotates every 24 hours); the section is regenerated on every change and disappears when no blocks remain. Only the marked section is ever touched — the rest of the file stays byte-for-byte intact, a backup of the previous content is kept in the plugin's protected storage, and the write is atomic. If the file cannot be maintained, the panel says so and the PHP watcher keeps denying as before.
+* New: per-IP actions everywhere. The flagged-IPs table in the Network view gains «Unlock» and «Whitelist» on every row, and the instant-block table gains «Whitelist» next to «Lift block»: one click moves an IP into your permanent manual whitelist (the same list edited in Settings) and clears its block and flag in the same gesture.
+* Nuevo: denegación por servidor. Los bloqueos instantáneos se escriben ahora también en el .htaccess del sitio, entre los marcadores propios del plugin, como una denegación mod_rewrite por cada IP bloqueada — las reglas se aplican antes que cualquier caché de página, así que en sitios con caché de página completa (LiteSpeed Cache y similares) la IP bloqueada queda rechazada en todo el sitio, no solo en el login, que nunca se cachea. Solo van al fichero los bloqueos instantáneos (el conjunto es pequeño y rota cada 24 horas); la sección se regenera con cada cambio y desaparece cuando no quedan bloqueos. Solo se toca el tramo marcado — el resto del fichero queda byte a byte intacto, el contenido previo se guarda como respaldo en el almacén protegido del plugin y la escritura es atómica. Si el fichero no se puede mantener, el panel lo dice y el vigilante PHP sigue denegando como hasta ahora.
+* Nuevo: acciones por IP en todas las tablas. La tabla de IPs marcadas de la vista Red gana «Desbloquear» y «A lista blanca» en cada fila, y la de bloqueos instantáneos gana «A lista blanca» junto a «Levantar bloqueo»: un clic pasa la IP a tu lista blanca manual permanente (la misma que se edita en Ajustes) y quita su bloqueo y su marca en el mismo gesto.
+
+= 0.7.13 =
+* New: lift an instant block per IP. The «IPs with an instant block» table in the Network view gains a «Lift block» button on every row: one click forgives that IP on this site — its instant block and its local flag are removed — without wiping every flag with the nuclear clear-all. The network quarantine is not touched: if the network has condemned that IP too, that sentence is the central service's and keeps applying on its own.
+* Nuevo: levantar el bloqueo instantáneo por IP. Hasta la 0.7.12 la tabla «IPs con bloqueo instantáneo» de la vista Red era de solo lectura: quien se bloqueaba a sí mismo probando su propia trampa (o atrapaba a un visitante legítimo) solo podía esperar 24 horas o pulsar «Borrar todas las marcas» y vaciar también las marcas buenas. Desde la 0.7.13 cada fila trae su botón «Levantar bloqueo»: fuera el bloqueo de esa IP y fuera su marca local, con el gesto anotado en el registro local del sitio (ese apunte no viaja a la red: es una decisión del dueño, no evidencia de un ataque). La cuarentena de la red NO se toca: si la central también condenó esa IP, seguirá marcada por esa vía y el panel lo avisa al levantar. Todo lo demás queda intacto.
 
 = 0.7.12 =
 * New: instant site-wide block. The first attempt at a decoy door (the Login 404 or the fake wp-login.php of the secret door) now blocks the IP across the whole site for 24 hours — every later request, the real login included, gets a 403 — and its report to the network leaves immediately, flagged as an instant block so the network can quarantine it at once. The whitelist, blessed IPs and valid logged-in sessions are never blocked, and the rescue link still works from a blocked IP.

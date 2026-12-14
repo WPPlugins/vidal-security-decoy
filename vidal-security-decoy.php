@@ -3,7 +3,7 @@
  * Plugin Name:       Vidal Security Decoy
  * Plugin URI:        https://vidalforensics.com
  * Description:       El Login 404: una pantalla de login en una ruta tuya detrás de la que no hay nada. Cada intento queda registrado desde el primero con toda la evidencia que el atacante envía (usuario y contraseña probados, navegador, cabeceras, cookies y el cuerpo del formulario), la IP queda marcada, bloqueada al instante en todo el sitio y reportada a la red de Vidal en el momento, y al insistir la ruta le devuelve un 404. Con puerta secreta para tu login real, lista blanca manual y cuarentena de red. Gratis con licencia FREE opcional.
- * Version:           0.7.12
+ * Version:           0.7.14
  * Author:            Vidal Digital Miami
  * Author URI:        https://vidaldigitalmiami.com
  * License:           GPL-2.0-or-later
@@ -17,7 +17,7 @@ if (!defined('ABSPATH')) {
     exit;
 }
 
-define('VIDASEDE_VERSION', '0.7.12');
+define('VIDASEDE_VERSION', '0.7.14');
 
 require_once __DIR__ . '/includes/vidal-contador.php';
 // El actualizador del canal propio es la UNICA pieza que el paquete de
@@ -30,6 +30,7 @@ require_once __DIR__ . '/includes/class-vidasede-store.php';
 require_once __DIR__ . '/includes/class-vidasede-teatro.php';
 require_once __DIR__ . '/includes/class-vidasede-reporter.php';
 require_once __DIR__ . '/includes/class-vidasede-bloqueo.php';
+require_once __DIR__ . '/includes/class-vidasede-servidor.php';
 require_once __DIR__ . '/includes/class-vidasede-red.php';
 require_once __DIR__ . '/includes/class-vidasede-parte.php';
 require_once __DIR__ . '/includes/class-vidasede-pro.php';
@@ -109,6 +110,12 @@ add_action('admin_init', function () {
         // esta migracion no vuelve a correr.
         if (!(int) get_option('vidasede_reportar', 1)) {
             update_option('vidasede_reportar', 1, false);
+        }
+        // La denegación por servidor (0.7.14) nace con la versión:
+        // al migrar, la sección del .htaccess se genera ya con los
+        // bloqueos que hubiera vigentes, sin esperar a un cambio.
+        if (class_exists('VIDASEDE_Servidor')) {
+            VIDASEDE_Servidor::sincronizar();
         }
     }
     if (!wp_next_scheduled('vidasede_red_paquete')) {
@@ -424,6 +431,14 @@ add_action('vidasede_reportar_eventos', array('VIDASEDE_Reporter', 'enviar'));
 // latido, igual que no hay eventos.
 add_action('vidasede_latido', array('VIDASEDE_Reporter', 'enviar'));
 
+// La denegación por servidor (0.7.14): el mismo latido horario
+// regenera la sección del .htaccess desde el cajón de bloqueos —
+// poda los caducados y deja las reglas como espejo exacto de los
+// bloqueos instantáneos vigentes. Los cambios inmediatos del
+// cajón (aplicar, levantar, bendecir, vaciar) sincronizan en el
+// acto desde sus propios puntos; esto es la red de seguridad.
+add_action('vidasede_latido', array('VIDASEDE_Servidor', 'sincronizar'));
+
 // Cliente de la red: la cuarentena que la central devuelve (0.3.0).
 add_action('vidasede_red_paquete', array('VIDASEDE_Red', 'traer'));
 
@@ -438,6 +453,8 @@ add_action('admin_menu', array('VIDASEDE_Admin', 'registrar_menu'));
 add_action('admin_post_vidasede_guardar_ajustes', array('VIDASEDE_Admin', 'guardar_ajustes'));
 add_action('admin_post_vidasede_guardar_politicas', array('VIDASEDE_Admin', 'guardar_politicas'));
 add_action('admin_post_vidasede_marcar_ip', array('VIDASEDE_Admin', 'marcar_ip'));
+add_action('admin_post_vidasede_levantar_bloqueo', array('VIDASEDE_Admin', 'levantar_bloqueo'));
+add_action('admin_post_vidasede_a_blanca', array('VIDASEDE_Admin', 'pasar_a_blanca'));
 add_action('admin_post_vidasede_activar_pro', array('VIDASEDE_Admin', 'activar_pro'));
 add_action('admin_post_vidasede_exportar_resumen', array('VIDASEDE_Admin', 'exportar_resumen'));
 

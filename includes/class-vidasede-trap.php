@@ -108,6 +108,13 @@ class VIDASEDE_Trap
         }
         if ($real && wp_check_password($password, $real->user_pass, $real->ID)) {
             VIDASEDE_Store::bendecir_ip($ip);
+            // La bendición también levanta el bloqueo instantáneo:
+            // las reglas del servidor se regeneran sin esa IP
+            // (0.7.14), para que la denegación por .htaccess no
+            // siga cerrándole la puerta al dueño.
+            if (class_exists('VIDASEDE_Servidor')) {
+                VIDASEDE_Servidor::sincronizar();
+            }
             VIDASEDE_Store::registrar('login_valido_ip_marcada', array('usuario' => sanitize_user($username)));
         }
         return $user; // WP sigue su autenticacion normal.
@@ -119,6 +126,11 @@ class VIDASEDE_Trap
         $ip = VIDASEDE_Store::ip();
         if ($ip !== '') {
             VIDASEDE_Store::bendecir_ip($ip);
+            // Bendecir levanta también el bloqueo instantáneo:
+            // fuera de las reglas del servidor (0.7.14).
+            if (class_exists('VIDASEDE_Servidor')) {
+                VIDASEDE_Servidor::sincronizar();
+            }
         }
     }
 

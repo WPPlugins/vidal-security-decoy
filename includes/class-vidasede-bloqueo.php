@@ -73,6 +73,13 @@ class VIDASEDE_Bloqueo
             return false; // Ya estaba: el bloqueo y el aviso ya salieron.
         }
         VIDASEDE_Store::bloquear($ip, self::HORAS, (string) $via);
+        // La denegación por servidor (0.7.14): la IP entra también
+        // en las reglas del .htaccess, que mandan antes que la
+        // caché del frontal. Si el fichero no se puede mantener,
+        // el vigilante PHP de abajo sigue siendo la denegación.
+        if (class_exists('VIDASEDE_Servidor')) {
+            VIDASEDE_Servidor::sincronizar();
+        }
         VIDASEDE_Store::registrar('bloqueo_instantaneo', array(
             'via'         => (string) $via,
             'instantaneo' => 1,

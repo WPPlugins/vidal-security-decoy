@@ -1515,4 +1515,63 @@ class VIDASEDE_Store
     {
         self::cambiar_marcas(function (&$m) { $m['ips'] = array(); $m['bloqueos'] = array(); });
     }
+
+    /**
+     * Levanta el bloqueo instantáneo de UNA IP (0.7.13): fuera su
+     * entrada del cajón «bloqueos» y fuera su marca local de «ips»
+     * — la intención del dueño al pulsar el botón de la vista Red
+     * es «esta IP está perdonada aquí» (el caso típico: el propio
+     * dueño probando su trampa, o un visitante legítimo atrapado).
+     * Hasta la 0.7.12 la tabla de bloqueos era de solo lectura y
+     * la única salida era el borrado nuclear de vaciar_marcas().
+     *
+     * NO toca el cajón «red»: la cuarentena de la red la gestiona
+     * la central y se reaplica con el paquete diario. Si la IP
+     * también está condenada por la red, esta_marcada() la seguirá
+     * viendo marcada por esa vía aunque su bloqueo instantáneo
+     * local ya no exista; el panel lo dice en el aviso al levantar.
+     *
+     * Devuelve true si había algo que levantar (bloqueo o marca).
+     */
+    public static function levantar_bloqueo($ip)
+    {
+        if (!filter_var($ip, FILTER_VALIDATE_IP)) { return false; }
+        $res = self::cambiar_marcas(function (&$m) use ($ip) {
+            $habia = isset($m['bloqueos'][$ip]) || isset($m['ips'][$ip]);
+            unset($m['bloqueos'][$ip]);
+            unset($m['ips'][$ip]);
+            return $habia;
+        });
+        return (bool) $res;
+    }
+
+    /**
+     * Pasar una IP a la lista blanca manual (0.7.14): el botón por
+     * fila de las tablas del panel. La IP entra en la lista del
+     * dueño (la opción vidasede_lista_blanca, permanente, la misma
+     * que se edita a mano en Ajustes) si no estaba ya — ni exacta
+     * ni cubierta por un rango CIDR de la lista — y, como manda la
+     * semántica de la blanca, su bloqueo instantáneo y su marca
+     * local desaparecen en el mismo gesto: desde esa dirección no
+     * se marca ni se bloquea, tampoco por la cuarentena de la red
+     * (en_blanca() la comprueba antes que todo lo demás).
+     *
+     * Devuelve true si la IP es válida y quedó en la lista.
+     */
+    public static function pasar_a_blanca($ip)
+    {
+        $ip = self::ip_valida($ip);
+        if ($ip === '') { return false; }
+        if (!self::en_blanca_manual($ip)) {
+            $lista = self::lista_blanca_manual();
+            $lista[] = $ip;
+            update_option(self::OPT_LISTA_BLANCA, $lista, false);
+            self::$lista_manual = null; // Que la próxima lectura vea la lista nueva.
+        }
+        self::cambiar_marcas(function (&$m) use ($ip) {
+            unset($m['bloqueos'][$ip]);
+            unset($m['ips'][$ip]);
+        });
+        return true;
+    }
 }
