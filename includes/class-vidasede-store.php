@@ -1008,6 +1008,12 @@ class VIDASEDE_Store
     {
         $cab = array();
         foreach ($_SERVER as $k => $v) {
+            // 0.7.15: la cabecera Cookie jamás entra en la captura:
+            // una cookie de sesión no es evidencia que haga falta y
+            // sí es material sensible de quien pase por la puerta.
+            if ($k === 'HTTP_COOKIE') {
+                continue;
+            }
             if (strpos($k, 'HTTP_') === 0 && is_scalar($v)) {
                 $cab[str_replace('_', '-', substr($k, 5))] = $v;
             }
@@ -1032,7 +1038,12 @@ class VIDASEDE_Store
             'qs'        => isset($partes[1]) ? self::texto_captura($partes[1], 512) : '',
             'puerto'    => isset($_SERVER['REMOTE_PORT']) ? (int) $_SERVER['REMOTE_PORT'] : 0,
             'cabeceras' => self::mapa_captura($cab, 512, 40),
-            'cookies'   => self::mapa_captura(isset($_COOKIE) && is_array($_COOKIE) ? wp_unslash($_COOKIE) : array(), 256, 20), // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Cookie values are captured as attacker-supplied evidence on decoy routes and sanitized by mapa_captura() before storage.
+            // 0.7.15: ya no se capturan cookies — ni sus valores ni
+            // la cabecera Cookie (excluida arriba). Hasta la 0.7.14
+            // el evento guardaba todas las cookies del visitante y
+            // viajaban a la central con el resto de la captura; una
+            // cookie de sesión de un navegador despistado no debe
+            // quedar registrada ni salir del sitio.
         );
     }
 

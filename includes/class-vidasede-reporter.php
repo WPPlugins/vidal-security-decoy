@@ -42,6 +42,15 @@
  *    errores, version de cuarentena), y un cron horario lo dispara
  *    aunque la cola este vacia: el silencio de un sitio sano tiene
  *    que poder distinguirse del silencio de un sitio muerto.
+ *  - Curación del paquete (0.7.15): lo que viaja es solo lo que
+ *    la red consume — IP, usuario probado, la huella sha256 de la
+ *    clave, el agente de usuario como campo propio, sitio, marcas
+ *    de tiempo y tipo de evento. La foto completa de la petición
+ *    (cabeceras) se queda en el registro local, y las cookies ya
+ *    ni se capturan. Y el consentimiento manda de verdad: en una
+ *    instalación nueva el ajuste «Reportar a la red» nace apagado
+ *    y nada sale hasta que el dueño lo encienda (las que ya
+ *    existían conservan su comportamiento; ver reportar_activo()).
  *  - Prioridad inmediata (0.7.12): cuando una IP gana el bloqueo
  *    instantaneo (VIDASEDE_Bloqueo), su evento «bloqueo_instantaneo»
  *    no espera al drenado programado: VIDASEDE_Bloqueo registra una
@@ -70,6 +79,50 @@ class VIDASEDE_Reporter
     }
 
     /**
+     * ¿Reporta este sitio a la red? (0.7.15: el consentimiento
+     * manda de verdad.) Si el dueño guardó el ajuste en Ajustes,
+     * su valor guardado es la única verdad. Si nunca se guardó,
+     * manda la antigüedad de la instalación: una que ya existía
+     * antes de la 0.7.15 sigue reportando como hasta la 0.7.14
+     * (cuyo defecto era activo), y una instalación nueva de la
+     * 0.7.15 no reporta hasta que el dueño encienda el ajuste.
+     * La migración de versión del archivo principal escribe el
+     * valor explícito al actualizar; esta lectura cubre el hueco
+     * entre la actualización de los ficheros y esa migración.
+     */
+    public static function reportar_activo()
+    {
+        $v = get_option('vidasede_reportar', false);
+        if ($v !== false) {
+            return (int) $v === 1;
+        }
+        return self::instalacion_existente();
+    }
+
+    /**
+     * Señales de que la instalación ya existía antes de la
+     * versión que corre: su esquema quedó migrado por una
+     * versión anterior, o su licencia se registró llevando otra
+     * versión. Una instalación recién nacida no tiene ninguna
+     * de las dos (su licencia, si ya se registró sola, lleva la
+     * versión vigente).
+     */
+    public static function instalacion_existente()
+    {
+        $esquema = get_option('vidasede_schema_version');
+        if (is_string($esquema) && $esquema !== '' && $esquema !== VIDASEDE_VERSION) {
+            return true;
+        }
+        $cont = get_option('vidal_contador_vidal-security-decoy', array());
+        if (is_array($cont) && !empty($cont['licencia'])
+            && isset($cont['version']) && (string) $cont['version'] !== ''
+            && (string) $cont['version'] !== VIDASEDE_VERSION) {
+            return true;
+        }
+        return false;
+    }
+
+    /**
      * La variante prudente de las puertas falsas (0.7.7): el
      * evento que entra aquí es la MISMA copia que
      * VIDASEDE_Store::registrar() ya escribió, completa y con la
@@ -86,6 +139,15 @@ class VIDASEDE_Reporter
      */
     private static function para_la_red(array $ev)
     {
+        // 0.7.15: la foto completa de la petición (cabeceras) se
+        // queda en el registro local del sitio; a la central viaja
+        // solo lo curado que la red consume (IP, usuario probado,
+        // huella de la clave, agente de usuario como campo propio,
+        // sitio, marcas de tiempo y tipo de evento). Las cookies
+        // ya ni se capturan (Store::captura_peticion), y si un
+        // evento viejo encolado aún trajera alguna de las dos
+        // claves, aquí se le quitan igual.
+        unset($ev['cabeceras'], $ev['cookies']);
         if (($ev['tipo'] ?? '') === 'login_senuelo'
             && in_array(($ev['via'] ?? ''), array('puerta', 'login_independiente'), true)) {
             if (isset($ev['clave']) && is_string($ev['clave']) && $ev['clave'] !== '') {
@@ -219,7 +281,7 @@ class VIDASEDE_Reporter
      */
     public static function enviar()
     {
-        if (!(int) get_option('vidasede_reportar', 1)) { return; }
+        if (!self::reportar_activo()) { return; }
         $cont = get_option('vidal_contador_vidal-security-decoy', array());
         if (!is_array($cont) || empty($cont['id']) || empty($cont['licencia'])) { return; }
 
@@ -246,6 +308,12 @@ class VIDASEDE_Reporter
         if (!$lote) { return; }
 
         // Fase 2 — transmitir SIN bloqueo: la cola sigue aceptando eventos.
+        // La copia que SALE pasa otra vez por para_la_red() (0.7.15):
+        // un evento encolado por una versión anterior podría traer
+        // aún «cabeceras» o «cookies», y eso no sale del sitio ni
+        // así. La fase 3 sigue trabajando con el lote original para
+        // retirar de la cola exactamente lo que había.
+        $lote_envio = array_map(array(__CLASS__, 'para_la_red'), $lote);
         $resp = wp_remote_post(self::ENDPOINT, array(
             'timeout' => 6,
             'blocking' => true,
@@ -257,7 +325,7 @@ class VIDASEDE_Reporter
                 'licencia' => $cont['licencia'],
                 'sitio' => home_url(),
                 'lote' => $lote_id,
-                'eventos' => $lote,
+                'eventos' => $lote_envio,
             )),
         ));
         $aceptado = false;

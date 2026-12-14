@@ -2,8 +2,8 @@
 /**
  * Plugin Name:       Vidal Security Decoy
  * Plugin URI:        https://vidalforensics.com
- * Description:       El Login 404: una pantalla de login en una ruta tuya detrás de la que no hay nada. Cada intento queda registrado desde el primero con toda la evidencia que el atacante envía (usuario y contraseña probados, navegador, cabeceras, cookies y el cuerpo del formulario), la IP queda marcada, bloqueada al instante en todo el sitio y reportada a la red de Vidal en el momento, y al insistir la ruta le devuelve un 404. Con puerta secreta para tu login real, lista blanca manual y cuarentena de red. Gratis con licencia FREE opcional.
- * Version:           0.7.14
+ * Description:       El Login 404: una pantalla de login en una ruta tuya detrás de la que no hay nada. Cada intento queda registrado desde el primero con toda la evidencia que el atacante envía (usuario y contraseña probados, navegador, cabeceras y el cuerpo del formulario; las cookies no se capturan), la IP queda marcada, bloqueada al instante en todo el sitio y reportada a la red de Vidal en el momento si el dueño activó el reporte, y al insistir la ruta le devuelve un 404. Con puerta secreta para tu login real, lista blanca manual y cuarentena de red. Gratis con licencia FREE opcional.
+ * Version:           0.7.15
  * Author:            Vidal Digital Miami
  * Author URI:        https://vidaldigitalmiami.com
  * License:           GPL-2.0-or-later
@@ -17,7 +17,7 @@ if (!defined('ABSPATH')) {
     exit;
 }
 
-define('VIDASEDE_VERSION', '0.7.14');
+define('VIDASEDE_VERSION', '0.7.15');
 
 require_once __DIR__ . '/includes/vidal-contador.php';
 // El actualizador del canal propio es la UNICA pieza que el paquete de
@@ -94,22 +94,34 @@ add_action('plugins_loaded', 'vidasede_migrar_opciones', 1);
 // Migracion idempotente tras actualizar sin reactivacion.
 add_action('admin_init', function () {
     if (!current_user_can('manage_options')) { return; }
-    if (get_option('vidasede_schema_version') !== VIDASEDE_VERSION) {
+    $version_previa = get_option('vidasede_schema_version');
+    if ($version_previa !== VIDASEDE_VERSION) {
         VIDASEDE_Store::migrar_legacy();
+        // Migración 0.7.15: «Reportar a la red» pasa a ser opt-in
+        // de verdad para las instalaciones NUEVAS — nace apagado y
+        // nada sale del sitio hasta que el dueño lo encienda en
+        // Ajustes, como el readme promete desde siempre. Las
+        // instalaciones que ya existían NO cambian de
+        // comportamiento: si nunca guardaron el ajuste (su defecto
+        // efectivo era reportar), se les escribe el 1 explícito
+        // para que la flota siga reportando igual que hasta la
+        // 0.7.14; si el dueño lo tenía guardado — encendido o
+        // apagado por su mano — su valor se respeta tal cual.
+        // (Esto SUSTITUYE al saneamiento del 2026-12-10, que
+        // restablecía el envío a 1 en cada cambio de versión: era
+        // el arreglo de entonces para un 0 heredado que nadie
+        // había elegido; con el opt-in nuevo, forzar el 1 en una
+        // instalación nueva sería exactamente el problema que la
+        // 0.7.15 corrige. La guarda por versión hace que esta
+        // migración corra una sola vez, al llegar a la 0.7.15.)
+        if ((is_string($version_previa) && version_compare($version_previa, '0.7.15', '<'))
+            || $version_previa === false || $version_previa === '' || $version_previa === null) {
+            if (get_option('vidasede_reportar', false) === false) {
+                update_option('vidasede_reportar', VIDASEDE_Reporter::instalacion_existente() ? 1 : 0, false);
+            }
+        }
         if (VIDASEDE_Store::dir()) {
             update_option('vidasede_schema_version', VIDASEDE_VERSION, false);
-        }
-        // Saneamiento de herencia (arreglo del diagnostico
-        // 2026-12-10): un vidasede_reportar apagado heredado de una
-        // version anterior dejaba el envio muerto en silencio -- sin
-        // eventos y sin latido que lo delatara -- aunque nadie lo
-        // hubiera elegido en la version nueva (el estado 0.7.5 del
-        // banco lo traia a 0). Al migrar de version el envio se
-        // restablece; quien quiera no reportar lo apaga en Ajustes
-        // ya con la version nueva, y ese apagado se respeta porque
-        // esta migracion no vuelve a correr.
-        if (!(int) get_option('vidasede_reportar', 1)) {
-            update_option('vidasede_reportar', 1, false);
         }
         // La denegación por servidor (0.7.14) nace con la versión:
         // al migrar, la sección del .htaccess se genera ya con los
@@ -403,8 +415,8 @@ add_filter('network_site_url', array('VIDASEDE_Door', 'filtrar_site_url'), 10, 3
 // login normal en una ruta propia (por defecto /login.php), sin nada
 // detrás. Apagado por defecto; desde el primer intento la IP queda
 // marcada y reportada — con todo lo que el atacante envió: usuario y
-// contraseña probados, cuerpo del formulario, cabeceras, cookies y
-// las señales de su navegador. Desde la 0.7.8 las dos puertas falsas
+// contraseña probados, cuerpo del formulario, cabeceras y
+// las señales de su navegador (las cookies no se capturan, 0.7.15). Desde la 0.7.8 las dos puertas falsas
 // representan el teatro de VIDASEDE_Teatro (bloqueos, códigos 2FA
 // falsos, claves «caducadas») y la ruta solo «desaparece»
 // (404) tras tres ciclos completos de bloqueo de la IP.

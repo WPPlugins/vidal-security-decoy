@@ -53,7 +53,7 @@ class VIDASEDE_Red
     /** Cron diario: trae el paquete, lo verifica y lo aplica. */
     public static function traer()
     {
-        if (!(int) get_option('vidasede_reportar', 1)) {
+        if (!VIDASEDE_Reporter::reportar_activo()) {
             return 0;
         }
         $cont = get_option('vidal_contador_vidal-security-decoy', array());
