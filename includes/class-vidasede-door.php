@@ -58,6 +58,14 @@
  *    lista blanca vacía, la puerta no se ve desde ninguna IP:
  *    es la elección del dueño y el aviso junto al interruptor
  *    lo dice antes de activarlo.
+ *  - Desde la 0.7.17 la puerta real también se vigila
+ *    (VIDASEDE_PuertaReal): los fallos servidos por esta puerta,
+ *    los toques que la puerta invisible responde con su 404 y
+ *    las entradas válidas del dueño son eventos propios que
+ *    viajan a la red, clasificados por IDENTIDAD (credenciales,
+ *    rescate, sesión), nunca por IP — el dueño tiene varias IP
+ *    y entra desde cualquiera, y este carril jamás marca ni
+ *    bloquea a nadie.
  *  - Una sesion real jamas ve el señuelo: si ya estas dentro, la
  *    puerta clasica sigue siendo la de verdad para ti.
  *  - Llave de rescate: /wp-login.php?vidasede_rescate=<clave> muestra el
@@ -82,6 +90,33 @@ class VIDASEDE_Door
     const OPT_SLUG      = 'vidasede_puerta_slug';
     const OPT_RESCATE   = 'vidasede_puerta_rescate';
     const OPT_INVISIBLE = 'vidasede_puerta_invisible';
+
+    /**
+     * ¿Está ESTA petición sirviendo el login auténtico en la ruta
+     * secreta? Lo marca servir_login_real() antes de cargar
+     * wp-login.php — que procesa el intento dentro del mismo
+     * proceso — y lo lee el vigía de la puerta real (0.7.17) en
+     * wp_login_failed / wp_login para saber que el intento pasó
+     * por la puerta de verdad y no por otra ruta.
+     */
+    private static $sirviendo_real = false;
+
+    public static function marcar_sirviendo_real()
+    {
+        self::$sirviendo_real = true;
+    }
+
+    public static function sirviendo_real()
+    {
+        return self::$sirviendo_real;
+    }
+
+    /** ¿Trae esta petición la llave de rescate válida? (La misma comprobación que contexto().) */
+    public static function rescate_en_peticion()
+    {
+        $rescate = isset($_GET['vidasede_rescate']) ? sanitize_text_field(wp_unslash($_GET['vidasede_rescate'])) : '';
+        return $rescate !== '' && hash_equals(self::rescate(), $rescate);
+    }
 
     // ---------------------------------------------------------------
     // El slug: validacion pura (sin WordPress, testeable)
@@ -298,17 +333,52 @@ class VIDASEDE_Door
     // Gancho principal
     // ---------------------------------------------------------------
 
+    /**
+     * ¿Es este 404 el de la puerta invisible negando su propia
+     * ruta? Función pura, espejo exacto de la rama de decidir():
+     * la petición es la ruta de la puerta real, el modo está
+     * activo y quien toca no está en la lista blanca, no trae la
+     * llave de rescate y no tiene sesión válida. El 404 de
+     * /wp-admin sin sesión NO es un toque invisible (es el de
+     * siempre, y no genera evento).
+     */
+    public static function es_toque_invisible(array $c)
+    {
+        if (empty($c['activa']) || empty($c['invisible'])) {
+            return false;
+        }
+        $slug = isset($c['slug']) ? (string) $c['slug'] : '';
+        if ($slug === '') {
+            return false;
+        }
+        $es_puerta_real = !empty($c['bonitas'])
+            ? (($c['ruta'] ?? '') === $slug)
+            : (($c['param_puerta'] ?? '') === $slug);
+        if (!$es_puerta_real) {
+            return false;
+        }
+        return empty($c['en_blanca']) && empty($c['rescate_ok']) && empty($c['sesion_real']);
+    }
+
     public static function gancho_init()
     {
         if (!self::activa()) {
             return;
         }
-        $d = self::decidir(self::contexto());
+        $c = self::contexto();
+        $d = self::decidir($c);
         if ($d === 'real') {
             self::servir_login_real();
         } elseif ($d === 'senuelo') {
             self::servir_senuelo();
         } elseif ($d === '404') {
+            // El vigía de la puerta real (0.7.17): si este 404 es
+            // la puerta invisible negando su propia ruta, el toque
+            // se anota y viaja a la red antes de servir el 404 —
+            // Bruno también vigila la puerta real.
+            if (self::es_toque_invisible($c) && class_exists('VIDASEDE_PuertaReal')) {
+                VIDASEDE_PuertaReal::toque_invisible();
+            }
             self::servir_404();
         }
     }
@@ -345,6 +415,10 @@ class VIDASEDE_Door
      */
     private static function servir_login_real()
     {
+        // El vigía de la puerta real (0.7.17) sabrá por esta marca
+        // que el intento que wp-login.php procese a continuación
+        // pasó por la puerta de verdad.
+        self::marcar_sirviendo_real();
         $GLOBALS['pagenow'] = 'wp-login.php';
         if (self::bonitas()) {
             $_SERVER['PHP_SELF'] = '/' . self::slug();

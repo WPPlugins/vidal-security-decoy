@@ -129,6 +129,11 @@ class VIDASEDE_Pro
             'honeytoken_wpconfig' => '¡Canario! Alguien ha descargado tu wp-config falso',
             'regalo_visto'      => '¡Canario! El regalito de tu señuelo ha llamado a casa: alguien ha abierto el botín falso',
             'escudo_bloqueo'    => 'El Modo Escudo ha bloqueado un intento de acceso',
+            // 0.7.17: los intentos contra la puerta real avisan por
+            // esta misma ruta Pro (puerta y freno intactos). La
+            // entrada del dueño NO está aquí a propósito: no avisa.
+            'login_real_fallido' => 'Han intentado entrar por tu puerta real',
+            'puerta_real_tocada' => 'Han tocado tu puerta real (estaba invisible)',
         );
         $asunto = '[Vidal Security Decoy] ' . ($titulos[$tipo] ?? 'Actividad en tu señuelo');
         $lineas = array(

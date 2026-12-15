@@ -322,6 +322,7 @@ class VIDASEDE_Admin
         $l[] = 'modo_escudo: ' . ((int) get_option('vidasede_escudo', 0) ? 'activado' : 'desactivado');
         $l[] = 'puerta_secreta: ' . $puerta;
         $l[] = 'puerta_invisible: ' . (VIDASEDE_Door::invisible() ? 'activada' : 'desactivada');
+        $l[] = 'vigia_puerta_real: ' . (VIDASEDE_Door::activa() ? 'activa (fallos, toques invisibles y entradas del dueño viajan a la red)' : 'inactiva (sin puerta secreta activa)');
         $l[] = 'login_senuelo: ' . (VIDASEDE_Senuelo::activa() ? VIDASEDE_Senuelo::ruta() . ' (siempre activo)' : 'sin servir (ruta invalida o multisite)');
         $l[] = 'lista_blanca_manual: ' . count(VIDASEDE_Store::lista_blanca_manual()) . ' entrada(s)';
         $l[] = 'eventos_registrados: ' . VIDASEDE_Store::contar_eventos();
@@ -1098,6 +1099,28 @@ class VIDASEDE_Admin
                     echo '<tr style="background:#fdecec;"><td>' . esc_html(date_i18n('m-d H:i', (int) ($e['ts'] ?? 0))) . '</td>'
                         . '<td><strong style="color:#b32d2e;">🟥 INTENTÓ EL LOGIN 404</strong> <span style="color:#666;">(login_senuelo)</span></td>'
                         . '<td><strong style="color:#b32d2e;">' . esc_html($e['ip'] ?? '') . '</strong></td><td>' . esc_html((string) $det) . '</td></tr>';
+                } elseif (($e['tipo'] ?? '') === 'login_real_fallido') {
+                    // El vigía de la puerta real (0.7.17): un fallo
+                    // en el login AUTÉNTICO (slug secreto o llave de
+                    // rescate). En rojo: ya no es un señuelo, es la
+                    // puerta de verdad, y Bruno también lo sabe.
+                    echo '<tr style="background:#fdecec;"><td>' . esc_html(date_i18n('m-d H:i', (int) ($e['ts'] ?? 0))) . '</td>'
+                        . '<td><strong style="color:#b32d2e;">🟥 INTENTÓ LA PUERTA REAL</strong> <span style="color:#666;">(login_real_fallido)</span></td>'
+                        . '<td><strong style="color:#b32d2e;">' . esc_html($e['ip'] ?? '') . '</strong></td><td>' . esc_html((string) $det) . '</td></tr>';
+                } elseif (($e['tipo'] ?? '') === 'puerta_real_tocada') {
+                    // La puerta invisible (0.7.16) respondió su 404 a
+                    // un toque contra la ruta real (0.7.17): la IP no
+                    // estaba en la lista blanca ni traía identidad.
+                    echo '<tr style="background:#fdecec;"><td>' . esc_html(date_i18n('m-d H:i', (int) ($e['ts'] ?? 0))) . '</td>'
+                        . '<td><strong style="color:#b32d2e;">🚪 TOCÓ LA PUERTA REAL INVISIBLE</strong> <span style="color:#666;">(puerta_real_tocada)</span></td>'
+                        . '<td><strong style="color:#b32d2e;">' . esc_html($e['ip'] ?? '') . '</strong></td><td>' . esc_html('La puerta real le respondió 404, como si no existiera.') . '</td></tr>';
+                } elseif (($e['tipo'] ?? '') === 'entrada_dueno') {
+                    // La entrada válida del dueño por la puerta real
+                    // (0.7.17): en verde — es él, por identidad, y
+                    // este carril jamás lo marca ni lo bloquea.
+                    echo '<tr style="background:#ecfdf3;"><td>' . esc_html(date_i18n('m-d H:i', (int) ($e['ts'] ?? 0))) . '</td>'
+                        . '<td><strong style="color:#067647;">✅ ENTRÓ EL DUEÑO</strong> <span style="color:#666;">(entrada_dueno)</span></td>'
+                        . '<td>' . esc_html($e['ip'] ?? '') . '</td><td>' . esc_html((string) $det) . '</td></tr>';
                 } elseif (($e['tipo'] ?? '') === 'bloqueo_instantaneo') {
                     // El bloqueo instantáneo (0.7.12): la IP tocó una
                     // puerta falsa y quedó bloqueada en todo el sitio

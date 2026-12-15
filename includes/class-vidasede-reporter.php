@@ -16,6 +16,14 @@
  *    Nunca datos del sitio ni de sus usuarios reales: en las
  *    puertas falsas no existe ningún usuario real, y del login
  *    real solo viajan los metadatos del intento, jamás la clave.
+ *    Desde la 0.7.17 viaja también el carril de la puerta real
+ *    (VIDASEDE_PuertaReal): «login_real_fallido» (fallo en la
+ *    puerta auténtica, solo metadatos de la clave),
+ *    «puerta_real_tocada» (la puerta invisible respondió 404) y
+ *    «entrada_dueno» (la entrada válida del dueño, para que la
+ *    red la distinga de los intentos). Esos tres tipos nacen sin
+ *    campo «clave» y para_la_red() se lo quita igual si viniera:
+ *    de la puerta real no sale una clave por ninguna vía.
  *    Matiz de las puertas falsas (variante prudente, 0.7.7):
  *    su clave probada viaja SOLO como huella sha256 irreversible
  *    (campo «clave» con prefijo «sha256:»); la clave en claro
@@ -148,6 +156,14 @@ class VIDASEDE_Reporter
         // evento viejo encolado aún trajera alguna de las dos
         // claves, aquí se le quitan igual.
         unset($ev['cabeceras'], $ev['cookies']);
+        // 0.7.17: los eventos de la puerta real nacen sin clave
+        // (su carril solo registra metadatos, como la trampa
+        // clásica); si algún evento de ese carril la trajera por
+        // error, aquí se le quita igual: de la puerta real no
+        // sale una clave por ninguna vía, ni siquiera su huella.
+        if (in_array(($ev['tipo'] ?? ''), array('login_real_fallido', 'puerta_real_tocada', 'entrada_dueno'), true)) {
+            unset($ev['clave'], $ev['codigo']);
+        }
         if (($ev['tipo'] ?? '') === 'login_senuelo'
             && in_array(($ev['via'] ?? ''), array('puerta', 'login_independiente'), true)) {
             if (isset($ev['clave']) && is_string($ev['clave']) && $ev['clave'] !== '') {
@@ -171,6 +187,9 @@ class VIDASEDE_Reporter
             'honeytoken_wpconfig' => 1, 'escudo_bloqueo' => 1,
             'regalo_visto' => 1, 'login_senuelo' => 1,
             'login_senuelo_senal' => 1, 'bloqueo_instantaneo' => 1,
+            // 0.7.17: el carril de la puerta real (VIDASEDE_PuertaReal).
+            'login_real_fallido' => 1, 'puerta_real_tocada' => 1,
+            'entrada_dueno' => 1,
         );
         if (empty($utiles[$ev['tipo'] ?? ''])) { return; }
         $ev = self::para_la_red($ev);

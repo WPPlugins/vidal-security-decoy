@@ -3,7 +3,7 @@
  * Plugin Name:       Vidal Security Decoy
  * Plugin URI:        https://vidalforensics.com
  * Description:       El Login 404: una pantalla de login en una ruta tuya detrás de la que no hay nada. Cada intento queda registrado desde el primero con toda la evidencia que el atacante envía (usuario y contraseña probados, navegador, cabeceras y el cuerpo del formulario; las cookies no se capturan), la IP queda marcada, bloqueada al instante en todo el sitio y reportada a la red de Vidal en el momento si el dueño activó el reporte, y al insistir la ruta le devuelve un 404. Con puerta secreta para tu login real, lista blanca manual y cuarentena de red. Gratis con licencia FREE opcional.
- * Version:           0.7.16
+ * Version:           0.7.17
  * Author:            Vidal Digital Miami
  * Author URI:        https://vidaldigitalmiami.com
  * License:           GPL-2.0-or-later
@@ -17,7 +17,7 @@ if (!defined('ABSPATH')) {
     exit;
 }
 
-define('VIDASEDE_VERSION', '0.7.16');
+define('VIDASEDE_VERSION', '0.7.17');
 
 require_once __DIR__ . '/includes/vidal-contador.php';
 // El actualizador del canal propio es la UNICA pieza que el paquete de
@@ -37,6 +37,7 @@ require_once __DIR__ . '/includes/class-vidasede-pro.php';
 require_once __DIR__ . '/includes/class-vidasede-trafico.php';
 require_once __DIR__ . '/includes/class-vidasede-trap.php';
 require_once __DIR__ . '/includes/class-vidasede-door.php';
+require_once __DIR__ . '/includes/class-vidasede-puerta-real.php';
 require_once __DIR__ . '/includes/class-vidasede-senuelo.php';
 require_once __DIR__ . '/includes/class-vidasede-admin.php';
 
@@ -403,6 +404,18 @@ add_action('template_redirect', array('VIDASEDE_Trafico', 'contar_visita'), 20);
 // navegador real del disfrazado, y su endpoint de un solo uso.
 add_action('wp_enqueue_scripts', array('VIDASEDE_Trafico', 'gancho_baliza_script'));
 add_action('init', array('VIDASEDE_Trafico', 'atender_baliza'), 1);
+
+// El vigía de la puerta real (0.7.17): los fallos y las entradas
+// válidas que sirve la puerta secreta (o la llave de rescate) se
+// registran como eventos propios — «login_real_fallido» y
+// «entrada_dueno» — y viajan a la red para que Bruno correlacione
+// los dos carriles por IP. La clasificación es por IDENTIDAD,
+// nunca por IP, y este carril jamás marca ni bloquea: corre tras
+// la trampa clásica (prioridad 20), que conserva intacto su
+// comportamiento de siempre. Los toques contra la puerta
+// invisible los anota el propio gancho de la puerta.
+add_action('wp_login_failed', array('VIDASEDE_PuertaReal', 'login_fallido'), 20, 2);
+add_action('wp_login', array('VIDASEDE_PuertaReal', 'login_ok'), 20, 2);
 
 // La puerta secreta (0.2): el login real en un slug del dueño y el
 // login falso en la puerta clasica. Apagada por defecto.
