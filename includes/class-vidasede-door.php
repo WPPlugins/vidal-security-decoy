@@ -66,6 +66,26 @@
  *    rescate, sesión), nunca por IP — el dueño tiene varias IP
  *    y entra desde cualquiera, y este carril jamás marca ni
  *    bloquea a nadie.
+ *  - Excepción de clientes (0.7.18): el acceso social — el
+ *    botón «Entrar con Google» y sus equivalentes — de los
+ *    plugins de login social estilo miniOrange entra por la
+ *    propia wp-login.php llevando el parámetro «loginSocial»:
+ *    es la puerta que usan los CLIENTES de una tienda, no una
+ *    ruta de atacantes. Si esa petición llegaba al señuelo, un
+ *    cliente real acababa tecleando su propio correo en la
+ *    pantalla falsa y ganaba la marca y el bloqueo instantáneo
+ *    de 24 horas al primer fallo (visto en vivo el 2026-12-16
+ *    en una tienda real: evento «login_senuelo» con el correo
+ *    del cliente y el Referer del flujo social). Desde la
+ *    0.7.18 ese flujo se detecta ANTES de decidir y la petición
+ *    pasa intacta al wp-login.php de verdad: sin pantalla
+ *    falsa, sin evento, sin marca y sin bloqueo. La detección
+ *    es estrecha a propósito (es_flujo_social()): parámetro
+ *    «loginSocial» con un valor de proveedor válido y NINGÚN
+ *    envío de credenciales ni de recuperación en la misma
+ *    petición — un POST con «log» o «user_login» cae en el
+ *    señuelo lleve lo que lleve en la URL, así que pegar el
+ *    parámetro a un intento de fuerza bruta no abre nada.
  *  - Una sesion real jamas ve el señuelo: si ya estas dentro, la
  *    puerta clasica sigue siendo la de verdad para ti.
  *  - Llave de rescate: /wp-login.php?vidasede_rescate=<clave> muestra el
@@ -279,6 +299,13 @@ class VIDASEDE_Door
             return 'real';
         }
         if (!empty($c['es_login'])) {
+            // El flujo de acceso social (0.7.18) no es un toque
+            // a la puerta falsa: es un cliente entrando por el
+            // botón de su proveedor. Pasa intacto al wp-login.php
+            // de verdad, que es quien lo procesa.
+            if (!empty($c['login_social'])) {
+                return 'pasar';
+            }
             if (!empty($c['sesion_real'])) {
                 return 'pasar';
             }
@@ -308,6 +335,17 @@ class VIDASEDE_Door
         $rescate = isset($_GET['vidasede_rescate']) ? sanitize_text_field(wp_unslash($_GET['vidasede_rescate'])) : '';
         $ruta = self::ruta_limpia($uri, is_string($home_path) ? $home_path : '');
         $ip = VIDASEDE_Store::ip();
+        // El flujo de acceso social (0.7.18): el parámetro
+        // «loginSocial» puede venir en la URL (la entrada al
+        // proveedor y su retorno) o en el cuerpo (el retorno
+        // form_post de algunos proveedores); la acción, en la URL.
+        $accion = isset($_GET['action']) && is_string($_GET['action'])
+            ? sanitize_text_field(wp_unslash($_GET['action'])) : '';
+        $login_social = self::es_flujo_social(
+            self::param_social(),
+            isset($_POST['log']) || isset($_POST['user_login']),
+            $accion
+        );
         return array(
             'activa'       => self::activa(),
             'slug'         => self::slug(),
@@ -319,6 +357,7 @@ class VIDASEDE_Door
             'pagenow'      => isset($GLOBALS['pagenow']) ? (string) $GLOBALS['pagenow'] : '',
             'sesion_real'  => is_user_logged_in(),
             'rescate_ok'   => $rescate !== '' && hash_equals(self::rescate(), $rescate),
+            'login_social' => $login_social,
             // La puerta invisible (0.7.16): el modo y la lista
             // blanca se resuelven con el comprobador central del
             // almacén — el mismo que exime de marcas y bloqueos
@@ -327,6 +366,81 @@ class VIDASEDE_Door
             'invisible'    => self::invisible(),
             'en_blanca'    => $ip !== '' && VIDASEDE_Store::en_blanca($ip),
         );
+    }
+
+    // ---------------------------------------------------------------
+    // El flujo de acceso social (0.7.18): detección pura
+    // ---------------------------------------------------------------
+
+    /** El valor del parámetro «loginSocial» de la petición (la URL primero, el cuerpo después), ya saneado. */
+    private static function param_social()
+    {
+        $v = '';
+        if (isset($_GET['loginSocial']) && is_string($_GET['loginSocial'])) {
+            $v = sanitize_text_field(wp_unslash($_GET['loginSocial']));
+        } elseif (isset($_POST['loginSocial']) && is_string($_POST['loginSocial'])) {
+            $v = sanitize_text_field(wp_unslash($_POST['loginSocial']));
+        }
+        return is_string($v) ? $v : '';
+    }
+
+    /**
+     * ¿Es esta petición el flujo legítimo de acceso social
+     * (0.7.18)? Función pura sobre las tres señales crudas de la
+     * petición, para poder probarla sin WordPress:
+     *
+     *  - $login_social: el valor del parámetro «loginSocial» que
+     *    los plugins de acceso social estilo miniOrange ponen en
+     *    la URL de wp-login.php («google», «facebook», «apple»…).
+     *    Debe ser un token de proveedor válido: no vacío, de
+     *    hasta 64 caracteres y solo letras, números, guion y
+     *    guion bajo.
+     *  - $hay_envio: la petición trae un envío de credenciales
+     *    (el campo «log») o de recuperación (el campo
+     *    «user_login») en el POST. Un envío así NUNCA es el flujo
+     *    social: es alguien tecleando en un formulario, y cae en
+     *    el señuelo lleve lo que lleve en la URL.
+     *  - $accion: el parámetro «action» de la URL. Las acciones
+     *    del propio WordPress (lostpassword, retrievepassword,
+     *    rp, resetpass, register, logout) no forman parte del
+     *    flujo social y quedan fuera.
+     *
+     * Lo que pasa con esta firma es solo la petición que el
+     * plugin social procesa — la redirección al proveedor y su
+     * retorno —, que no teclea ninguna credencial en
+     * wp-login.php. Todo lo demás del señuelo queda intacto.
+     */
+    public static function es_flujo_social($login_social, $hay_envio, $accion)
+    {
+        if (!is_string($login_social)) {
+            return false;
+        }
+        $v = trim($login_social);
+        if ($v === '' || strlen($v) > 64) {
+            return false;
+        }
+        if (!preg_match('/^[A-Za-z0-9_-]+$/', $v)) {
+            return false;
+        }
+        if (!empty($hay_envio)) {
+            return false;
+        }
+        $a = is_string($accion) ? strtolower(trim($accion)) : '';
+        if (in_array($a, array('lostpassword', 'retrievepassword', 'rp', 'resetpass', 'register', 'logout'), true)) {
+            return false;
+        }
+        return true;
+    }
+
+    /**
+     * ¿Deja pasar decidir() esta petición por ser el flujo
+     * social? Función pura, espejo exacto de esa rama de
+     * decidir(): la petición es wp-login.php y el contexto trae
+     * el flujo social detectado.
+     */
+    public static function es_paso_social(array $c)
+    {
+        return !empty($c['es_login']) && !empty($c['login_social']);
     }
 
     // ---------------------------------------------------------------
